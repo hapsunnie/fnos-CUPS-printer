@@ -3,7 +3,8 @@
 #  s2print 内嵌页面 (fnOS CGI)
 #  访问路径: /cgi/ThirdParty/s2print/index.cgi/
 #  数据来源: s2print ui-snapshot 落下的 /var/lib/s2print/ui.tsv (只读)
-#  本 CGI 不监听任何端口, 由 fnOS 自带 Web 服务以同源 CGI 方式执行
+#  写操作:   只把"动词 + 枚举参数"写成请求文件, 由 root 侧 s2print-action.path
+#            触发 s2print action-drain 执行; 本 CGI 不执行任何命令
 # =============================================================================
 set -u
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -16,9 +17,114 @@ STATE="${S2PRINT_UI_STATE:-/var/lib/s2print/ui.tsv}"
 BIN=/usr/local/s2print/bin/s2print
 [ -x "$BIN" ] || BIN="$SELF_DIR/../bin/s2print"
 
+# --- 配置(只读主程序的默认值, 不执行任何动作) --------------------------------
+MODE="full"
+ADIR="/var/lib/s2print/action"
+if [ -r /etc/s2print/s2print.conf ]; then
+  # shellcheck disable=SC1091
+  . /etc/s2print/s2print.conf 2>/dev/null
+fi
+MODE="${S2P_WEB_ACTIONS:-full}"
+ADIR="${S2P_ACTION_DIR:-/var/lib/s2print/action}"
+
 h() { # html 转义
   printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'
 }
+
+udec() { local s="$1"; s=${s//+/ }; printf '%b' "${s//%/\\x}"; }
+
+token_make() {
+  local seed
+  seed="$(cat /etc/machine-id 2>/dev/null)$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)$(date +%Y%m%d%H)"
+  if command -v sha256sum >/dev/null 2>&1; then
+    printf '%s' "$seed" | sha256sum | cut -c1-16
+  else
+    printf '%s' "$seed" | md5sum | cut -c1-16
+  fi
+}
+TOKEN=$(token_make)
+
+hidden() { printf '<input type="hidden" name="%s" value="%s">' "$1" "$(h "$2")"; }
+
+# --- 写操作目录是否可写 ------------------------------------------------------
+ACT_OK=0
+if [ "$MODE" != "off" ]; then
+  if mkdir -p "$ADIR/q" 2>/dev/null && [ -w "$ADIR/q" ]; then ACT_OK=1; fi
+fi
+
+# --- POST: 校验后只写请求文件 ------------------------------------------------
+post_err=""
+r_verb=""; r_queue=""; r_mode=""; r_kw=""; r_tok=""
+if [ "${REQUEST_METHOD:-GET}" = "POST" ]; then
+  len="${CONTENT_LENGTH:-0}"
+  case "$len" in ''|*[!0-9]*) len=0;; esac
+  if [ "$len" -gt 4096 ]; then
+    post_err="请求过大"
+  else
+    body=""
+    [ "$len" -gt 0 ] && body=$(head -c "$len" 2>/dev/null)
+    if [ -n "$body" ]; then
+      _oifs=$IFS; IFS='&'; set -f
+      for kv in $body; do
+        k="${kv%%=*}"; v="${kv#*=}"; v=$(udec "$v")
+        case "$k" in
+          verb)  r_verb=$(printf '%s' "$v" | tr -cd 'A-Za-z-' | cut -c1-12);;
+          queue) r_queue=$(printf '%s' "$v" | cut -c1-64);;
+          mode)  r_mode=$(printf '%s' "$v" | tr -cd 'A-Za-z' | cut -c1-8);;
+          kw)    r_kw=$(printf '%s' "$v" | tr -cd 'A-Za-z0-9._:/%+,- ' | cut -c1-96);;
+          token) r_tok=$(printf '%s' "$v" | tr -cd 'A-Za-z0-9' | cut -c1-32);;
+        esac
+      done
+      set +f; IFS=$_oifs
+    fi
+
+    case "$r_verb" in
+      rescan|test|del|set-driver) ;;
+      *) post_err="未知操作";;
+    esac
+    [ -z "$post_err" ] && [ "$r_tok" != "$TOKEN" ] && post_err="页面已过期，请刷新后重试"
+    case "$r_queue" in
+      *[!A-Za-z0-9._-]*) post_err="队列名非法";;
+    esac
+    [ ${#r_queue} -gt 48 ] && post_err="队列名过长"
+    case "$r_mode" in auto|raw|model) ;; *) r_mode="auto";; esac
+
+    if [ -z "$post_err" ]; then
+      case "$r_verb" in
+        rescan|test) [ "$MODE" = "off" ] && post_err="页面写操作已关闭";;
+        *)           [ "$MODE" = "full" ] || post_err="该操作需要 S2P_WEB_ACTIONS=full";;
+      esac
+    fi
+    if [ -z "$post_err" ] && [ "$ACT_OK" != "1" ]; then
+      post_err="写操作目录不可写（$ADIR），请在终端执行对应命令"
+    fi
+    if [ -z "$post_err" ]; then
+      reqf="$ADIR/q/$(date +%s)-$$-$RANDOM.req"
+      # ip / ua 只用于审计日志(页面侧拿不到登录账号), 全部做过滤
+      r_ip=$(printf '%s' "${REMOTE_ADDR:-}" | tr -cd 'A-Za-z0-9.:' | cut -c1-45)
+      r_ua=$(printf '%s' "${HTTP_USER_AGENT:-}" | tr -d '\r\n\t' | cut -c1-48)
+      if printf 'verb=%s\nqueue=%s\nmode=%s\nkw=%s\nts=%s\nip=%s\nua=%s\n' \
+           "$r_verb" "$r_queue" "$r_mode" "$r_kw" "$(date +%s)" "$r_ip" "$r_ua" > "$reqf" 2>/dev/null; then
+        # 原地等 root 侧跑完(最多 4 秒): 正常 0.5~2 秒, 等到了这次重载就直接有结果条,
+        # 不依赖页面的自动补刷。drain 侧另有 busy 标记兜底。
+        _prev=$(cksum "$ADIR/result.tsv" 2>/dev/null)
+        _w=0; _max=20; _sl=0.2
+        sleep 0.2 2>/dev/null || { _max=4; _sl=1; }
+        while [ "$_w" -lt "$_max" ]; do
+          _cur=$(cksum "$ADIR/result.tsv" 2>/dev/null)
+          [ "$_cur" != "$_prev" ] && break
+          sleep "$_sl" 2>/dev/null || sleep 1
+          _w=$((_w + 1))
+        done
+        printf 'Status: 303 See Other\r\nLocation: ./\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store, no-cache\r\n\r\n'
+        printf '<html><head><meta http-equiv="refresh" content="0;url=./"></head><body>已提交，正在刷新…</body></html>'
+        exit 0
+      else
+        post_err="写入请求失败"
+      fi
+    fi
+  fi
+fi
 
 # --- 快照过期则尝试刷新(需要 root, 失败就沿用过期的) --------------------------
 if [ -x "$BIN" ]; then
@@ -37,9 +143,10 @@ tmp=$(mktemp -d /tmp/s2print-ui.XXXXXX) || {
 trap 'rm -rf "$tmp"' EXIT
 
 # --- 读取快照 ---------------------------------------------------------------
-ver=""; host=""; ip=""; stamp=""; tls="off"
+ver=""; host=""; ip=""; stamp=""; tls="off"; acts="$MODE"
 q_cups="unknown"; q_avahi="unknown"; q_port=""; q_mdns=""
-: > "$tmp/cards"; : > "$tmp/pending"; : > "$tmp/notice"
+qmodel=""
+: > "$tmp/cards"; : > "$tmp/pending"; : > "$tmp/notice"; : > "$tmp/result"
 
 if [ -r "$STATE" ]; then
   while IFS=$'\t' read -r sec v1 v2 v3 v4 v5 v6 v7 v8 v9 || [ -n "${v1:-}" ]; do
@@ -47,16 +154,18 @@ if [ -r "$STATE" ]; then
       meta)
         case "$v1" in
           version) ver="$v2";; host) host="$v2";; ip) ip="$v2";;
-          time) stamp="$v2";; tls) tls="$v2";;
+          time) stamp="$v2";; tls) tls="$v2";; actions) acts="$v2";;
         esac ;;
       svc)
         case "$v1" in
           cups) q_cups="$v2";; avahi) q_avahi="$v2";;
           port631) q_port="$v2";; mdns) q_mdns="$v2";;
         esac ;;
+      qdrv)
+        qmodel="$v2" ;;
       queue)
         # v1=队列 v2=机型 v3=设备 v4=状态 v5=作业数 v6=驱动 v7=广播 v8=彩色 v9=双面
-        qname="$v1"; qmodel="$v2"; quri="$v3"; qstate="$v4"; qjobs="$v5"; qdrv="$v6"; qadv="$v7"; qcol="$v8"; qdup="$v9"
+        qname="$v1"; qmodel_name="$v2"; quri="$v3"; qstate="$v4"; qjobs="$v5"; qdrv="$v6"; qadv="$v7"; qcol="$v8"; qdup="$v9"
         case "$qstate" in
           打印中) pill="ok";;
           空闲)   pill="ok";;
@@ -66,12 +175,16 @@ if [ -r "$STATE" ]; then
         esac
         {
           printf '<article class="card">\n'
-          printf '  <div class="row"><h3>%s</h3><span class="pill %s">%s</span>' "$(h "$qmodel")" "$pill" "$(h "$qstate")"
+          printf '  <div class="row"><h3>%s</h3><span class="pill %s">%s</span>' "$(h "$qmodel_name")" "$pill" "$(h "$qstate")"
           [ "${qjobs:-0}" -gt 0 ] 2>/dev/null && printf '<span class="pill warn">排队 %s</span>' "$(h "$qjobs")"
           printf '</div>\n'
           printf '  <div class="kv"><span class="k">队列</span><code>%s</code></div>\n' "$(h "$qname")"
           printf '  <div class="kv"><span class="k">接口</span><code>%s</code></div>\n' "$(h "$quri")"
-          printf '  <div class="kv"><span class="k">驱动</span><code>%s</code></div>\n' "$(h "${qdrv:--}")"
+          printf '  <div class="kv"><span class="k">驱动</span><code>%s</code>' "$(h "${qdrv:--}")"
+          if [ -n "${qmodel:-}" ] && [ "$qmodel" != "-" ] && [ "$qmodel" != "$qdrv" ]; then
+            printf '<span class="k2">%s</span>' "$(h "$qmodel")"
+          fi
+          printf '</div>\n'
           printf '  <div class="badges">'
           if [ "$qadv" = "1" ]; then
             printf '<span class="badge">Bonjour 已广播</span>'
@@ -86,7 +199,23 @@ if [ -r "$STATE" ]; then
                  "$(h "${ip:-$host}")" "$(h "$qname")"
           [ "$tls" = "on" ] && printf '<code style="display:block;margin-top:3px">ipps://%s:631/printers/%s</code>' \
                  "$(h "${ip:-$host}")" "$(h "$qname")"
-          printf '</div>\n</article>\n'
+          printf '</div>\n'
+
+          # --- 写操作按钮(仅在触发词允许时出现) ---
+          if [ "$MODE" != "off" ]; then
+            printf '  <div class="acts">'
+            printf '<form method="post" action="./">%s%s%s<button class="btn" type="submit">打印测试页</button></form>' \
+              "$(hidden token "$TOKEN")" "$(hidden verb "test")" "$(hidden queue "$qname")"
+            if [ "$MODE" = "full" ]; then
+              printf '<form method="post" action="./" onsubmit="return confirm(%s)">%s%s%s<button class="btn danger" type="submit">删除队列</button></form>' \
+                "'删除后手机端立刻看不到这台打印机，确定吗？'" \
+                "$(hidden token "$TOKEN")" "$(hidden verb "del")" "$(hidden queue "$qname")"
+              printf '<form class="drv" method="post" action="./">%s%s%s<select name="mode"><option value="auto">自动重选驱动</option><option value="raw">raw（交给客户端驱动）</option><option value="model">指定型号</option></select><input name="kw" placeholder="型号关键词" maxlength="64" size="14"><button class="btn" type="submit">换驱动</button></form>' \
+                "$(hidden token "$TOKEN")" "$(hidden verb "set-driver")" "$(hidden queue "$qname")"
+            fi
+            printf '</div>\n'
+          fi
+          printf '</article>\n'
         } >> "$tmp/cards" ;;
       pending)
         # v1=uri v2=厂商 v3=型号
@@ -95,7 +224,12 @@ if [ -r "$STATE" ]; then
           printf '  <div class="row"><h3>%s</h3><span class="pill warn">尚未建队列</span></div>\n' "$(h "$v3")"
           printf '  <div class="kv"><span class="k">厂商</span><code>%s</code></div>\n' "$(h "$v2")"
           printf '  <div class="kv"><span class="k">接口</span><code>%s</code></div>\n' "$(h "$v1")"
-          printf '  <div class="badges"><span class="badge off">执行 s2print rescan 或重新插拔即可自动建立</span></div>\n'
+          if [ "$MODE" != "off" ]; then
+            printf '  <div class="acts"><form method="post" action="./">%s%s<button class="btn" type="submit">重新扫描并建队列</button></form></div>\n' \
+              "$(hidden token "$TOKEN")" "$(hidden verb "rescan")"
+          else
+            printf '  <div class="badges"><span class="badge off">执行 s2print rescan 或重新插拔即可自动建立</span></div>\n'
+          fi
           printf '</article>\n'
         } >> "$tmp/pending" ;;
     esac
@@ -133,6 +267,35 @@ svc_text() { # systemd 状态 -> 中文
   fi
 } > "$tmp/status"
 
+# --- 动作结果回显 -----------------------------------------------------------
+{
+  if [ -n "$post_err" ]; then
+    printf '<div class="rbar err"><b>未执行</b> %s</div>\n' "$(h "$post_err")"
+  fi
+  if [ "$MODE" != "off" ] && [ "$ACT_OK" != "1" ]; then
+    printf '<div class="rbar err">页面写操作暂不可用（动作目录不可写）。请在终端执行：<code>sudo s2print rescan</code> / <code>sudo s2print test &lt;队列&gt;</code></div>\n'
+  fi
+  if [ -r "$ADIR/result.tsv" ]; then
+    IFS=$'\t' read -r a_epoch a_verb a_status a_queue a_msg a_cands < "$ADIR/result.tsv" || true
+    if [ -n "${a_epoch:-}" ] && [ $(( $(date +%s) - a_epoch )) -lt 900 ]; then
+      cls="ok"; [ "${a_status:-ok}" = "err" ] && cls="err"
+      printf '<div class="rbar %s"><b>%s</b> %s<span class="rt">%s · %s</span>' \
+        "$cls" "$(h "${a_verb:-}")" "$(h "${a_msg:-}")" "$(h "${a_queue:--}")" \
+        "$(date -d "@$a_epoch" '+%H:%M:%S' 2>/dev/null)"
+      if [ -n "${a_cands:-}" ]; then
+        printf '<div class="cands">'
+        for c in $(printf '%s' "$a_cands" | tr ',' ' '); do
+          printf '<form method="post" action="./">%s%s%s%s<button class="btn sm" type="submit">%s</button></form>' \
+            "$(hidden token "$TOKEN")" "$(hidden verb "set-driver")" "$(hidden queue "$a_queue")" \
+            "$(hidden mode "model")$(hidden kw "$c")" "$(h "$c")"
+        done
+        printf '</div>'
+      fi
+      printf '</div>\n'
+    fi
+  fi
+} > "$tmp/result"
+
 # --- 提示条 -----------------------------------------------------------------
 if [ ! -r "$STATE" ]; then
   printf '<div class="warnbar">还没有读到打印机状态。如果刚安装完，稍等几秒后点右上角“刷新”。</div>' > "$tmp/notice"
@@ -142,7 +305,16 @@ elif [ "$q_avahi" != "active" ]; then
   printf '<div class="warnbar">Bonjour 广播服务未运行，iOS / Android 的自动发现会失效；ipp:// 地址仍然可用。</div>' > "$tmp/notice"
 fi
 
-[ -s "$tmp/cards" ] || printf '<div class="empty">暂无打印机队列。把 USB 打印机插到 NAS 上会自动建立队列；也可以在终端执行 <code>sudo s2print rescan</code>。</div>\n' > "$tmp/cards"
+[ -s "$tmp/cards" ] || {
+  printf '<div class="empty">暂无打印机队列。把 USB 打印机插到 NAS 上会自动建立队列'
+  if [ "$MODE" != "off" ]; then
+    printf '，也可以 <form method="post" action="./" style="display:inline">%s%s<button class="btn sm" type="submit">立即扫描</button></form>' \
+      "$(hidden token "$TOKEN")" "$(hidden verb "rescan")"
+  else
+    printf '；也可以在终端执行 <code>sudo s2print rescan</code>'
+  fi
+  printf '。</div>\n'
+} > "$tmp/cards"
 
 if [ -s "$tmp/pending" ]; then
   {
@@ -160,8 +332,30 @@ fi
   printf '，页面每 45 秒自动刷新；后台巡检每 5 分钟刷新一次状态。'
 } > "$tmp/foot"
 
+# --- 自动刷新节拍 -----------------------------------------------------------
+# 平时 45 秒。出现下面任一情况就 3 秒一刷:
+#   1. drain 正在执行(它开始处理时落 $ADIR/busy, 结束时删除)  —— 覆盖"请求已被读走、结果还没写"
+#   2. q/ 里还有 30 秒内写入、尚未被吃掉的请求
+REFRESH_MS=45000
+now_s=$(date +%s)
+FAST=0
+if [ -f "$ADIR/busy" ]; then
+  b_m=$(stat -c %Y "$ADIR/busy" 2>/dev/null || echo 0)
+  b_d=$(( now_s - b_m ))
+  if [ "$b_d" -ge 0 ] && [ "$b_d" -le 60 ]; then FAST=1; fi
+fi
+if [ "$FAST" != "1" ] && [ -d "$ADIR/q" ]; then
+  for f in "$ADIR"/q/*.req; do
+    [ -e "$f" ] || continue
+    a_m=$(stat -c %Y "$f" 2>/dev/null || echo 0)
+    a_d=$(( now_s - a_m ))
+    if [ "$a_d" -ge 0 ] && [ "$a_d" -le 30 ]; then FAST=1; break; fi
+  done
+fi
+[ "$FAST" = "1" ] && REFRESH_MS=3000
+
 {
-  printf '<script>setTimeout(function(){ location.reload(); }, 45000);</script>'
+  printf '<script>setTimeout(function(){ location.reload(); }, %s);</script>' "$REFRESH_MS"
 } > "$tmp/head"
 
 # --- 模板拼装 ---------------------------------------------------------------
@@ -174,12 +368,14 @@ fi
 
 awk -v fix_v="$(h "${ver:-}")" \
     -v f_status="$tmp/status" -v f_cards="$tmp/cards" -v f_pending="$tmp/pending_block" \
-    -v f_notice="$tmp/notice" -v f_foot="$tmp/foot" -v f_head="$tmp/head" '
+    -v f_notice="$tmp/notice" -v f_foot="$tmp/foot" -v f_head="$tmp/head" \
+    -v f_result="$tmp/result" '
   function emit(f,   l) { while ((getline l < f) > 0) print l; close(f) }
   /^[ \t]*@@STATUS@@[ \t]*$/  { emit(f_status);  next }
   /^[ \t]*@@CARDS@@[ \t]*$/   { emit(f_cards);   next }
   /^[ \t]*@@PENDING@@[ \t]*$/ { emit(f_pending); next }
   /^[ \t]*@@NOTICE@@[ \t]*$/  { emit(f_notice);  next }
+  /^[ \t]*@@RESULT@@[ \t]*$/  { emit(f_result);  next }
   /^[ \t]*@@FOOT@@[ \t]*$/    { emit(f_foot);    next }
   /^[ \t]*@@HEAD@@[ \t]*$/    { emit(f_head);    next }
   { gsub(/@@VER@@/, fix_v); print }

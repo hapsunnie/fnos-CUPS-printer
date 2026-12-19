@@ -4,7 +4,7 @@
 #  设计: 不打包 tar, 用 __FILE__ 段直接内嵌文本, 装机时逐文件 sha256 校验
 # =============================================================================
 param(
-  [string]$Version = "1.1.1",
+  [string]$Version = "1.2.2",
   [string]$OutDir  = ""
 )
 
@@ -23,6 +23,8 @@ $Files = @(
   @{ Src = "src/systemd/s2print-rescan.service";  Rel = "systemd/s2print-rescan.service";  Mode = "0644" },
   @{ Src = "src/systemd/s2print-health.service";  Rel = "systemd/s2print-health.service";  Mode = "0644" },
   @{ Src = "src/systemd/s2print-health.timer";    Rel = "systemd/s2print-health.timer";    Mode = "0644" },
+  @{ Src = "src/systemd/s2print-action.service";  Rel = "systemd/s2print-action.service";  Mode = "0644" },
+  @{ Src = "src/systemd/s2print-action.path";     Rel = "systemd/s2print-action.path";     Mode = "0644" },
   @{ Src = "src/udev/99-s2print.rules";    Rel = "udev/99-s2print.rules";    Mode = "0644" },
   @{ Src = "src/README.md";                Rel = "README.md";                Mode = "0644" }
 )

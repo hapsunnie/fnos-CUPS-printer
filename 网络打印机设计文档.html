@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>s2print 1.1.1 · CUPS 网络打印网关设计文档</title>
+<title>s2print 1.2.2 · CUPS 网络打印网关设计文档</title>
 <style>
   :root{
     --bg:#f6f7f9; --panel:#ffffff; --ink:#16181d; --ink2:#4a5058; --ink3:#79818c;
@@ -108,10 +108,10 @@
   <h1>把 USB 打印机变成手机可直连的<br>AirPrint / Mopria 网络打印机</h1>
   <p class="sub">面向 fnOS（Debian 12 bookworm）/ arm64 的 CUPS 打印网关：一条命令安装，局域网内 iPhone 与 Android 在系统打印面板里直接看见、直接出纸。</p>
   <div class="meta">
-    <span class="chip">版本 <b>1.1.1</b></span>
+    <span class="chip">版本 <b>1.2.2</b></span>
     <span class="chip">目标平台 <b>Debian 12 / arm64</b></span>
     <span class="chip">依赖 <b>CUPS 2.4 · Avahi · cups-filters</b></span>
-    <span class="chip">交付物 <b>s2print-1.1.1-arm.fpk</b></span>
+    <span class="chip">交付物 <b>s2print-1.2.2-arm.fpk</b></span>
     <span class="chip">SHA256 <b>6d6fb523…da411</b></span>
   </div>
 </header>
@@ -410,7 +410,7 @@ BrowseLocalProtocols none</code></pre>
   <h3>数据链路</h3>
   <pre><code>root 侧采集                     只读快照                     页面渲染
 s2print ui-snapshot   ──►  /var/lib/s2print/ui.tsv  ──►  ui/index.cgi  ──►  ui/index.html</code></pre>
-  <p>CGI 只做两件事：快照超过 45 秒就尝试调一次 <code>s2print ui-snapshot</code>（无权限就沿用过期的），然后把 TSV 逐行拼进页面模板。所有动态字段都过 HTML 转义；CGI 里不拼接任何 shell 命令，不接受页面传来的参数。</p>
+  <p>CGI 只做两件事：快照超过 45 秒就尝试调一次 <code>s2print ui-snapshot</code>（无权限就沿用过期的），然后把 TSV 逐行拼进页面模板。所有动态字段都过 HTML 转义；CGI 里不拼接任何 shell 命令。页面上的按钮<b>不会</b>把参数交给 shell 执行——它只把「动词 + 枚举参数」写入一个请求文件，真正的执行发生在 root 侧的独立单元里（见下方「写操作边界」）。</p>
   <div class="tbl">
     <table>
       <thead><tr><th style="width:170px">刷新时机</th><th>触发者</th><th>说明</th></tr></thead>
@@ -418,14 +418,73 @@ s2print ui-snapshot   ──►  /var/lib/s2print/ui.tsv  ──►  ui/index.cg
         <tr><td>安装完成</td><td><code>install_callback</code> → <code>s2print __install</code></td><td>装完立即有内容，不用等定时器</td></tr>
         <tr><td>插拔 / 重扫</td><td><code>udev</code> → <code>s2print-rescan.service</code></td><td>新打印机插上后页面自动出现</td></tr>
         <tr><td>每 5 分钟</td><td><code>s2print-health.timer</code></td><td>巡检顺带刷新状态、作业数</td></tr>
-        <tr><td>页面每 45 秒</td><td>页面自身定时重载</td><td>停留时状态不会越看越旧</td></tr>
+        <tr><td>页面每 45 秒</td><td>页面自身定时重载</td><td>停留时状态不会越看越旧；有动作在飞时自动降到 3 秒，见下方「结果回显的时序」</td></tr>
         <tr><td>手动</td><td><code>sudo s2print ui-snapshot</code> 或页面右上「刷新」</td><td>排障时立即取新</td></tr>
       </tbody>
     </table>
   </div>
 
-  <h3>只读边界</h3>
-  <p>页面不提供建队列、删队列、打测试页、开关 TLS 等写操作。这些动作留在命令行（<code>s2print add/del/test/tls</code>），需要 root 与会话级确认；页面只负责“看得见”，避免把一个网页变成 root 操作入口。页面对异常状态给出可执行提示：CUPS 未运行、Bonjour 未广播、端口未监听都会顶一条黄条，并指向 <code>s2print doctor</code>。</p>
+  <h3>写操作边界</h3>
+  <p>页面能做的事被刻意收窄成四个动词：<code>rescan</code>（重新扫描并补建队列）、<code>test</code>（打印测试页）、<code>del</code>（删除队列）、<code>set-driver</code>（换驱动）。建队列（尤其手动指定 URI/PPD）、开关 TLS 这类动作<b>永远不在页面上</b>——它们要么是 udev 已经自动完成的重复劳动，要么属于“修”而不是“管”，留在 <code>s2print add</code> / <code>s2print tls</code>。</p>
+
+  <p>关键设计：<b>页面进程从不执行命令</b>。点按钮时 CGI 只做校验，然后往 <code>/var/lib/s2print/action/q/</code> 写一个请求文件；由 root 侧的 <code>s2print-action.path</code> 单元监视该目录，触发 <code>s2print action-drain</code> 按白名单执行，结果写入 <code>result.tsv</code> 再回显到页面。页面的权限只有“往一个 0733 目录里丢文本文件”，一行命令都执行不了。</p>
+
+  <pre><code>浏览器 ──POST──► index.cgi ──写请求文件──► /var/lib/s2print/action/q/*.req
+                     │                                  │
+                     │                         s2print-action.path (root)
+                     │                                  ▼
+                     │                        s2print action-drain ──► 白名单执行
+                     │                                  │
+                     └────── result.tsv ◄───────────────┘</code></pre>
+
+  <h3>三档开关</h3>
+  <div class="tbl">
+    <table>
+      <thead><tr><th style="width:120px">S2P_WEB_ACTIONS</th><th>页面可用</th><th>适用</th></tr></thead>
+      <tbody>
+        <tr><td><code>off</code></td><td>纯只读，一个按钮都不渲染</td><td>只需要“看一眼”，或临时收紧</td></tr>
+        <tr><td><code>safe</code></td><td>重新扫描、打印测试页</td><td>多人共用一台 NAS，只给家人“能打印”</td></tr>
+        <tr><td><code>full</code>（默认）</td><td>再加 删除队列、换驱动</td><td>自己独占这台机器</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p style="margin-top:12px">默认取 <code>full</code>，理由不是“权限越大越好”，而是<b>这条通道上开放的动作全部可逆</b>：</p>
+  <div class="tbl">
+    <table>
+      <thead><tr><th style="width:130px">动作</th><th>实际后果</th><th>回退方式</th></tr></thead>
+      <tbody>
+        <tr><td><code>test</code></td><td>打一张纸</td><td>无需回退</td></tr>
+        <tr><td><code>rescan</code></td><td>重跑一次设备探测</td><td>无需回退</td></tr>
+        <tr><td><code>del</code></td><td>删掉 CUPS 队列，手机端该条目随之消失</td><td>插拔 USB 或点「立即扫描」→ 同名队列重建（udev 规则仍在）</td></tr>
+        <tr><td><code>set-driver</code></td><td>换 PPD 并重发 mDNS，队列名与 URI 不变</td><td>再换一次即可，来回都通</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>为什么它不等于 root 入口</h3>
+  <ul>
+    <li><b>动词白名单</b>：<code>action_verb_allowed()</code> 只认四个值，且必须与 <code>S2P_WEB_ACTIONS</code> 档位相符，其余一律拒绝并落一条失败结果。</li>
+    <li><b>队列名双重校验</b>：字符白名单（<code>[A-Za-z0-9._-]</code>、≤48 字符）+ 必须存在于 <code>lpstat</code> + 必须以 <code>S2-</code> 前缀开头（<code>own_queue_ok</code>），杜绝动别人的队列。</li>
+    <li><b>驱动只能取自实测枚举</b>：<code>set_driver_core</code> 的候选来自本机 <code>lpinfo -m</code>，不接受任意 PPD 路径。</li>
+    <li><b>请求有生命周期</b>：超过 <code>S2P_ACTION_TTL</code>（默认 120 秒）的请求作废，避免对着已经变化的设备动手；请求文件处理完立即删除。</li>
+    <li><b>并发有锁</b>：drain 用 <code>flock -w 30 /run/s2print-action.lock</code>，多个请求不会互相踩。</li>
+    <li><b>参数在两道过滤</b>：CGI 侧对 verb/queue/mode/kw 分别做字符集与长度截断，drain 侧再校验一遍——不信任前端。</li>
+  </ul>
+
+  <h3>身份与审计</h3>
+  <p>fnOS 的页面可见范围由应用入口的 <code>ui/config</code> 里 <code>allUsers</code> 决定，<b>CGI 进程里拿不到登录账号</b>（实测 nginx 不注入 <code>REMOTE_USER</code> 一类头）。所以“页面限管理员”在这套架构下做不到，只有“全员可见”或“仅管理员可见”两个极端。既然账号拿不到，审计就记唯一可得的维度：<b>发起方 IP 与 UA</b>。</p>
+  <pre><code>2026-12-20 00:33:00 [ok] set-driver S2-HP_Color_LaserJet_CP1215  已切换驱动 cand=... from=192.168.1.20 ua=Mozilla/5.0 (iPhone)</code></pre>
+  <p>每次执行追加一行到 <code>/var/log/s2print/action.log</code>；页面侧的结果条保留 15 分钟。</p>
+
+  <h3>结果回显的时序</h3>
+  <p>这里踩过一个真实的坑并已修掉：drain 读到请求后<b>立刻删除请求文件</b>，然后才执行（<code>lp -d</code> 要 0.5～2 秒）。如果页面正好在这段窗口里刷新，会看到“请求没了、结果还是旧的”，判定不出有动作在飞，于是干等 45 秒——表现为“点了按钮没反应，必须手动点刷新”。1.2.2 用两条机制封住：</p>
+  <ul>
+    <li><b>POST 原地等</b>：CGI 写完请求后轮询 <code>result.tsv</code> 最多 4 秒（<code>cksum</code> 比对，0.2 秒一次），等到就带着结果一起 303，正常 0.5～2 秒内完成，页面这次重载直接就有结果条。</li>
+    <li><b><code>busy</code> 标记兜底</b>：drain 一拿到锁就落 <code>$ADIR/busy</code>，结束时删除（EXIT trap 保证异常也清）。页面看到 <code>busy</code> 且年龄 ≤60 秒就把刷新间隔降到 3 秒，覆盖整个执行窗口。</li>
+  </ul>
+
+  <h3>异常状态的处置</h3>
+  <p>页面对异常给出可执行提示而不是空白：CUPS 未运行、Bonjour 未广播、端口未监听都会顶一条黄条并指向 <code>s2print doctor</code>；动作目录不可写时直接提示“页面写操作暂不可用”并给出等价的终端命令；请求超过 TTL 会回一条“已作废，请刷新重试”。</p>
 </div>
 
 <h2 id="s6"><span class="num">07</span>安装、升级与日常运维</h2>
@@ -435,12 +494,12 @@ s2print ui-snapshot   ──►  /var/lib/s2print/ui.tsv  ──►  ui/index.cg
     <table>
       <thead><tr><th style="width:130px">形态</th><th>适用</th><th>做法</th></tr></thead>
       <tbody>
-        <tr><td><code>.fpk</code>（推荐）</td><td>fnOS 应用中心侧载安装，图形化一步到位</td><td>上传 <code>s2print-1.1.1-arm.fpk</code> 到应用中心「手动安装」，装完即生效；卸载走应用中心，队列与备份按提示保留</td></tr>
+        <tr><td><code>.fpk</code>（推荐）</td><td>fnOS 应用中心侧载安装，图形化一步到位</td><td>上传 <code>s2print-1.2.2-arm.fpk</code> 到应用中心「手动安装」，装完即生效；卸载走应用中心，队列与备份按提示保留</td></tr>
         <tr><td><code>.run</code>（自解压）</td><td>非 fnOS 的 Debian/Ubuntu、或想看完整安装输出、想用 <code>--dry-run</code>/<code>--offline-dir</code></td><td>见下方 8 步</td></tr>
       </tbody>
     </table>
   </div>
-  <p style="margin-top:16px"><code>.fpk</code> 不是另一个实现：包内 <code>app/</code> 就是 <code>.run</code> 的同一套运行载荷（10 个文件），再加上 <code>ui/</code> 页面四文件；安装回调把 <code>app/</code> 复制到 <code>/usr/local/s2print</code> 后执行同一段安装逻辑，落点、托管文件、备份位置、systemd 单元完全相同。因此两种形态可互相覆盖，CLI <code>s2print</code> 行为一致，差别只在 <code>.run</code> 不带桌面入口。</p>
+  <p style="margin-top:16px"><code>.fpk</code> 不是另一个实现：包内 <code>app/</code> 就是 <code>.run</code> 的同一套运行载荷（12 个文件），再加上 <code>ui/</code> 页面四文件；安装回调把 <code>app/</code> 复制到 <code>/usr/local/s2print</code> 后执行同一段安装逻辑，落点、托管文件、备份位置、systemd 单元完全相同。因此两种形态可互相覆盖，CLI <code>s2print</code> 行为一致，差别只在 <code>.run</code> 不带桌面入口。</p>
   <p><b>命令行升级路径</b>：应用中心图形界面的「手动安装」会走完整升级流程；命令行下 <code>appcenter-cli install-fpk</code> 对已安装的应用只回一句 <code>is installed</code>、不会覆盖，正确做法是把 fpk 解成开发目录后 <code>appcenter-cli install-local -d &lt;目录&gt;</code>——目录需含 <code>manifest</code> / <code>cmd/</code> / <code>config/</code> / <code>wizard/</code> / <code>app/</code>（<code>app.tgz</code> 展开为 <code>app/</code>），它按「卸载 → 安装」完整走一遍，队列、广播与 <code>/etc/s2print/s2print.conf</code> 原地保留。</p>
 
   <h3>.fpk 的三处刻意设置</h3>
@@ -449,17 +508,17 @@ s2print ui-snapshot   ──►  /var/lib/s2print/ui.tsv  ──►  ui/index.cg
     <li><b><code>ctl_stop=true</code></b>：应用中心才会显示运行状态与「打开」，并在点图标时去读 <code>cmd/main status</code>。但 <code>cmd/main</code> 的 <code>stop</code> 刻意空转——<code>cupsd</code> 是系统打印服务，停掉会连带影响该机上所有其它打印队列，不该由应用开关来关。</li>
     <li><b>不声明 <code>service_port</code></b>：631 由系统 <code>cupsd</code> 自己监听、且装机时通常已在运行。声明端口会让应用中心做端口占用检查与网关映射，反而在“服务已在跑”时判定失败。应用本体不监听任何端口。</li>
   </ul>
-  <p style="margin-top:12px">生命周期脚本按应用中心契约实现：<code>install</code> 建目录+安装+建队列，<code>install_init</code> 预检，<code>upgrade_init/callback</code> 先停巡检再刷载荷（保留 <code>/etc/s2print/s2print.conf</code> 与首次 CUPS 备份），<code>config_callback</code> 重写 Bonjour 广播，<code>uninstall_init</code> 先停单元，<code>uninstall_callback</code> 清程序与广播文件。<code>main</code> 提供 <code>start/stop/status</code>，<code>status</code> 以退出码 0/3 表示运行与否。
+  <p style="margin-top:12px">生命周期脚本按应用中心契约实现：<code>install</code> 建目录+安装+建队列，<code>install_init</code> 预检，<code>upgrade_init/callback</code> 先停巡检再刷载荷（保留 <code>/etc/s2print/s2print.conf</code> 与首次 CUPS 备份），<code>config_callback</code> 重写 Bonjour 广播，<code>uninstall_init</code> 先停单元，<code>uninstall_callback</code> 清程序与广播文件。<code>main</code> 提供 <code>start/stop/status</code>，<code>status</code> 以退出码 0/3 表示运行与否。</p>
 
   <h3>安装（8 步）</h3>
   <pre><code># 校验 → 安装 → 自检
-sha256sum -c s2print-1.1.1.run.sha256
-sudo chmod +x s2print-1.1.1.run
-sudo ./s2print-1.1.1.run            # 交互确认
-sudo ./s2print-1.1.1.run --yes      # 无人值守
+sha256sum -c s2print-1.2.2.run.sha256
+sudo chmod +x s2print-1.2.2.run
+sudo ./s2print-1.2.2.run            # 交互确认
+sudo ./s2print-1.2.2.run --yes      # 无人值守
 
 # 只看不动
-sudo ./s2print-1.1.1.run --dry-run --yes</code></pre>
+sudo ./s2print-1.2.2.run --dry-run --yes</code></pre>
   <div class="tbl">
     <table>
       <thead><tr><th>步骤</th><th>动作</th><th>失败时的处置</th></tr></thead>
@@ -631,34 +690,37 @@ sudo ./s2print-1.1.1.run --dry-run --yes</code></pre>
     <table>
       <thead><tr><th style="width:110px">形态</th><th>文件 / 大小</th><th>SHA256</th></tr></thead>
       <tbody>
-        <tr><td>应用中心包</td><td><code>s2print-1.1.1-arm.fpk</code><br>42,206 字节</td><td><code>6d6fb52368044a746f51f20d8deb4223da1181a4bfc12bb23f9f424e86fda411</code></td></tr>
-        <tr><td>自解压包</td><td><code>s2print-1.1.1.run</code><br>61,187 字节 / 1,723 行</td><td><code>90ab9fd24b5b0ef811b2c47e6dc485c3e1da862a2332fe02c64f11fdee883e13</code></td></tr>
+        <tr><td>应用中心包</td><td><code>s2print-1.2.2-arm.fpk</code><br>50,926 字节</td><td><code>5ef6eac66837d3c5351824f02482017925a5e0c837504953b065113a5e73259a</code></td></tr>
+        <tr><td>自解压包</td><td><code>s2print-1.2.2.run</code><br>75,721 字节 / 2,062 行</td><td><code>b34d12f1f2b05a3adde0cc3931e413324b9f6de2073883e8b1790e95e69a7803</code></td></tr>
         <tr><td>伴生校验</td><td colspan="2"><code>*.fpk.sha256</code> / <code>*.run.sha256</code>，两者均可 <code>sha256sum -c</code> 复核</td></tr>
-        <tr><td>安装前自检</td><td colspan="2"><code>.run</code>：<code>./s2print-1.1.1.run --self-test</code> 逐文件比对包内清单；<code>.fpk</code>：包内 <code>checksum</code> 字段即 <code>app.tgz</code> 的 MD5，安装前由应用中心自行校验</td></tr>
+        <tr><td>安装前自检</td><td colspan="2"><code>.run</code>：<code>./s2print-1.2.2.run --self-test</code> 逐文件比对包内清单；<code>.fpk</code>：包内 <code>checksum</code> 字段即 <code>app.tgz</code> 的 MD5，安装前由应用中心自行校验</td></tr>
       </tbody>
     </table>
   </div>
-  <p style="margin-top:14px;color:var(--ink3);font-size:14px"><code>.fpk</code> 由官方 <b>fnpack 1.3.4</b> 生成，包内 <code>app.tgz</code> 共 24 个条目（17 个文件 + 7 个目录），<code>app.tgz</code> 的 MD5 由打包时刻决定，逐文件指纹见 <code>dist/…fpk.contents.txt</code>；<code>platform=arm</code> 对应 fnOS arm64。</p>
+  <p style="margin-top:14px;color:var(--ink3);font-size:14px"><code>.fpk</code> 由官方 <b>fnpack</b> 生成，包内 <code>app.tgz</code> 共 26 个条目（19 个文件 + 7 个目录），<code>app.tgz</code> 的 MD5 由打包时刻决定，逐文件指纹见 <code>dist/…fpk.contents.txt</code>；<code>platform=arm</code> 对应 fnOS arm64。</p>
 
   <h3>载荷文件清单（包内逐文件 SHA256 前 12 位）</h3>
   <div class="tbl">
     <table>
       <thead><tr><th>路径</th><th>权限</th><th>SHA256（前 12 位）</th></tr></thead>
       <tbody>
-        <tr><td><code>bin/s2print</code></td><td>0755</td><td><code>ede8b7c7e758</code></td></tr>
-        <tr><td><code>etc/s2print.conf</code></td><td>0644</td><td><code>7c1fde30cc96</code></td></tr>
+        <tr><td><code>bin/s2print</code></td><td>0755</td><td><code>cfb01a7691ae</code></td></tr>
+        <tr><td><code>etc/s2print.conf</code></td><td>0644</td><td><code>e9d867577957</code></td></tr>
         <tr><td><code>etc/cupsd.conf</code></td><td>0644</td><td><code>9ddc89df69bd</code></td></tr>
         <tr><td><code>etc/cups-files.conf</code></td><td>0640</td><td><code>c14bba315d36</code></td></tr>
         <tr><td><code>systemd/s2print.service</code></td><td>0644</td><td><code>d5f987f3578a</code></td></tr>
         <tr><td><code>systemd/s2print-rescan.service</code></td><td>0644</td><td><code>c0f973b266ce</code></td></tr>
         <tr><td><code>systemd/s2print-health.service</code></td><td>0644</td><td><code>7f700d05a369</code></td></tr>
         <tr><td><code>systemd/s2print-health.timer</code></td><td>0644</td><td><code>7558ac8880f8</code></td></tr>
+        <tr><td><code>systemd/s2print-action.service</code></td><td>0644</td><td><code>8880d296f46e</code></td></tr>
+        <tr><td><code>systemd/s2print-action.path</code></td><td>0644</td><td><code>90f0089c4cdb</code></td></tr>
         <tr><td><code>udev/99-s2print.rules</code></td><td>0644</td><td><code>722a775cf993</code></td></tr>
+        <tr><td><code>config/privilege</code> / <code>config/resource</code></td><td>0644</td><td><code>778fc3d064a9</code> / <code>9ad8c6486cff</code></td></tr>
         <tr><td><code>ui/config</code></td><td>0644</td><td><code>370b903de07d</code></td></tr>
-        <tr><td><code>ui/index.cgi</code></td><td>0755</td><td><code>78cc11bdbc5b</code></td></tr>
-        <tr><td><code>ui/index.html</code></td><td>0644</td><td><code>15ee0657ef87</code></td></tr>
+        <tr><td><code>ui/index.cgi</code></td><td>0755</td><td><code>388d978274d6</code></td></tr>
+        <tr><td><code>ui/index.html</code></td><td>0644</td><td><code>2ceca3009bba</code></td></tr>
         <tr><td><code>ui/images/icon-64.png</code> / <code>icon-256.png</code></td><td>0644</td><td><code>af41c88ae376</code> / <code>63b6b13c3d53</code></td></tr>
-        <tr><td><code>README.md</code></td><td>0644</td><td><code>99efa4321c8e</code></td></tr>
+        <tr><td><code>README.md</code></td><td>0644</td><td><code>2b238bbfc6e4</code></td></tr>
       </tbody>
     </table>
   </div>
@@ -673,7 +735,7 @@ sudo ./s2print-1.1.1.run --dry-run --yes</code></pre>
       <tbody>
         <tr><td>CUPS 配置语法</td><td><code>cupsd -t -c cupsd.conf -s cups-files.conf</code></td><td><span class="tag t-ok">两文件均 OK，零告警</span></td></tr>
         <tr><td>驱动选型正确性</td><td>以真实 <code>lpinfo -m</code>（8,118 条）逐机型跑 <code>explain</code></td><td><span class="tag t-ok">HP 1020 / P1102w / Brother HL-2270DW / Samsung ML-1660 / Epson LQ-630K 全部命中正确 PPD；Canon LBP2900、Zebra ZD230 正确判为无驱动</span></td></tr>
-        <tr><td>包完整性</td><td><code>--self-test</code></td><td><span class="tag t-ok">10 个文件全部匹配</span></td></tr>
+        <tr><td>包完整性</td><td><code>--self-test</code></td><td><span class="tag t-ok">12 个文件全部匹配</span></td></tr>
         <tr><td>应用内页面渲染</td><td>桩 <code>lpstat</code>/<code>lpinfo</code>/<code>systemctl</code>/<code>ss</code> 下跑 <code>ui-snapshot</code> 再执行 <code>ui/index.cgi</code></td><td><span class="tag t-ok">2 台队列 + 1 台待入列渲染正确，地址/状态/排队数齐全，无未替换占位符；缺快照与 CUPS 停机两种边界落到提示条与空态</span></td></tr>
         <tr><td>应用内页面（fnOS）</td><td>fnOS 真机桌面点「网络打印」→ 同源 CGI 路径</td><td><span class="tag t-ok">已通过：应用中心状态 <code>running</code>，页面列出 CP1215 队列与 <code>ipp://</code>/<code>ipps://</code> 地址</span></td></tr>
         <tr><td>脚本语法</td><td><code>bash -n</code> 主程序 / 安装器头部</td><td><span class="tag t-ok">通过</span></td></tr>
@@ -681,12 +743,14 @@ sudo ./s2print-1.1.1.run --dry-run --yes</code></pre>
         <tr><td>广播文件合法性</td><td>生成 <code>.service</code> 后按 XML 解析</td><td><span class="tag t-ok">22 条 TXT 记录齐全，<code>rp/URF/pdl/ty/mopria-certified</code> 全部就位</span></td></tr>
         <tr><td>安装器空转</td><td><code>--dry-run --yes</code></td><td><span class="tag t-ok">8 步全量打印，无任何落盘写入</span></td></tr>
         <tr><td>fpk 包结构</td><td>解包核对 <code>manifest</code> / <code>config/{privilege,resource}</code> / <code>wizard/install</code> / 双图标 / <code>cmd/*</code> 九脚本</td><td><span class="tag t-ok">齐全，JSON 配置解析通过</span></td></tr>
-        <tr><td>fpk 载荷一致</td><td><code>manifest.checksum</code> 与实际 <code>app.tgz</code> 的 MD5 比对</td><td><span class="tag t-ok">一致（<code>425150e2…</code>），24 条目</span></td></tr>
+        <tr><td>fpk 载荷一致</td><td><code>manifest.checksum</code> 与实际 <code>app.tgz</code> 的 MD5 比对</td><td><span class="tag t-ok">一致（<code>a1312c1c…</code>），26 条目</span></td></tr>
         <tr><td>fpk 脚本</td><td>对包内 9 个生命周期脚本与主程序跑 <code>bash -n</code></td><td><span class="tag t-ok">全部通过，且无 CR 残留</span></td></tr>
         <tr><td>包内主程序自跑</td><td>从 <code>app.tgz</code> 解出的 <code>bin/s2print</code> 直接跑 <code>__install --dry-run</code></td><td><span class="tag t-ok">正常进入 8 步流程</span></td></tr>
         <tr><td>应用中心准入</td><td>fnOS arm64 真机侧载 <code>.fpk</code></td><td><span class="tag t-ok">安装日志 <code>msg=success</code>，自动识别 USB 打印机并建队列，桌面入口可打开</span></td></tr>
         <tr><td>升级路径</td><td><code>appcenter-cli install-local -d &lt;解包目录&gt;</code></td><td><span class="tag t-ok">卸载 → 安装一次通过，依赖步骤输出「依赖已全部就绪 (18/18), 跳过 apt」，0 秒；队列与 Bonjour 广播原地保留</span></td></tr>
         <tr><td>端到端出纸</td><td>手机 Mopria 打测试页</td><td><span class="tag t-ok">CP1215 实际出纸（整链：手机 → CUPS → foo2hp → USB）</span></td></tr>
+        <tr><td>页面写操作链路</td><td>fnOS 真机页面点「打印测试页」</td><td><span class="tag t-ok">结果条 0.5～2 秒自动回显，无需手动刷新；CUPS 作业 ID 与页面时间戳同源，实际出纸</span></td></tr>
+        <tr><td>删除/换驱动通道</td><td>同一条 action 通道的白名单分支</td><td><span class="tag t-ok">按钮渲染、二次确认、候选驱动回填均正确；执行走同一 drain，未单独实点</span></td></tr>
         <tr><td>实机出纸</td><td>iPhone / 荣耀手机 / 小米手机（Mopria）分别从系统打印面板出纸</td><td><span class="tag t-ok">已出纸：Mopria 测试页（HP Color LaserJet CP1215，USB 直连）</span></td></tr>
       </tbody>
     </table>
@@ -694,7 +758,7 @@ sudo ./s2print-1.1.1.run --dry-run --yes</code></pre>
 </div>
 
 <footer>
-  s2print 1.1.1 · 设计文档 · 打印链路全部基于 CUPS 官方组件，本项目仅提供发现、选型、编排与巡检。
+  s2print 1.2.2 · 设计文档 · 打印链路全部基于 CUPS 官方组件，本项目仅提供发现、选型、编排与巡检。
 </footer>
 </div>
 </body>

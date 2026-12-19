@@ -59,6 +59,29 @@
   .note b{ color:var(--ink2); font-weight:600; }
   .warnbar{ background:rgba(217,119,6,.10); border:1px solid rgba(217,119,6,.28); color:var(--warn);
     border-radius:10px; padding:10px 13px; font-size:13px; margin-bottom:14px; }
+
+  .acts{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:14px;
+    padding-top:12px; border-top:1px dashed var(--line); }
+  .acts form{ margin:0; display:flex; gap:6px; align-items:center; }
+  .btn{ font:inherit; font-size:13px; color:var(--ink); background:var(--card);
+    border:1px solid var(--line); border-radius:8px; padding:5px 12px; cursor:pointer; }
+  .btn:hover{ color:var(--acc); border-color:var(--acc); }
+  .btn.sm{ font-size:12px; padding:3px 9px; }
+  .btn.danger:hover{ color:var(--bad); border-color:var(--bad); }
+  .acts select,.acts input{ font:inherit; font-size:12.5px; color:var(--ink); background:var(--card);
+    border:1px solid var(--line); border-radius:8px; padding:4px 6px; }
+  .acts input{ width:130px; }
+  .k2{ color:var(--ink3); font-size:12px; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+
+  .rbar{ border-radius:10px; padding:10px 13px; font-size:13px; margin-bottom:12px;
+    border:1px solid var(--line); background:var(--card); }
+  .rbar.ok{ background:rgba(18,161,80,.10); border-color:rgba(18,161,80,.28); color:var(--ok); }
+  .rbar.err{ background:rgba(209,67,67,.10); border-color:rgba(209,67,67,.28); color:var(--bad); }
+  .rbar b{ font-weight:650; margin-right:6px; }
+  .rbar .rt{ color:var(--ink3); font-size:12px; margin-left:10px; }
+  .rbar code{ font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; }
+  .cands{ display:flex; gap:6px; flex-wrap:wrap; margin-top:9px; }
+  .cands form{ margin:0; }
   @media (max-width:640px){ .strip{ grid-template-columns:1fr; } .wrap{ padding:16px 14px 26px; } }
 </style>
 </head>
@@ -73,6 +96,7 @@
   <p class="sub">插在 NAS 上的 USB 打印机，已经变成手机可以直接打印的网络打印机。</p>
 
   @@NOTICE@@
+  @@RESULT@@
 
   <div class="strip">
     @@STATUS@@

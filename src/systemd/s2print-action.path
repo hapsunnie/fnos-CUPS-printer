@@ -1,0 +1,10 @@
+[Unit]
+Description=s2print 页面动作目录监视
+Documentation=file:/usr/local/s2print/README.md
+
+[Path]
+PathExistsGlob=/var/lib/s2print/action/q/*.req
+Unit=s2print-action.service
+
+[Install]
+WantedBy=multi-user.target

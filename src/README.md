@@ -1,4 +1,4 @@
-# s2print 1.1.1
+# s2print 1.2.2
 
 把一台没有网口、也不会 AirPrint 的 USB 打印机，变成同一网段里 iPhone / Android
 可以直接点"打印"的网络打印机。
@@ -9,8 +9,8 @@ Bonjour 记录（`_ipp._tcp` + `_universal._sub` 子类型给 iOS，`_ipps._tcp`
 ## 安装
 
 ```bash
-sudo chmod +x s2print-1.1.1.run
-sudo ./s2print-1.1.1.run
+sudo chmod +x s2print-1.2.2.run
+sudo ./s2print-1.2.2.run
 ```
 
 安装完成后：
@@ -45,7 +45,47 @@ s2print test       # 打一张测试页
 ## 应用内页面
 
 装成 fnOS 应用后，桌面「网络打印」图标以应用内窗口打开同源页面 `/cgi/ThirdParty/s2print/index.cgi/`，
-列出所有队列、状态、作业数与 `ipp://` / `ipps://` 地址。页面只读，不监听任何独立端口。
+列出所有队列、状态、作业数与 `ipp://` / `ipps://` 地址。页面不监听任何独立端口。
+
+### 页面上的写操作
+
+页面本身从不执行命令。点按钮时 CGI 只把「动词 + 枚举参数」写成一个请求文件
+（`/var/lib/s2print/action/q/*.req`），由 root 侧的 `s2print-action.path` 触发
+`s2print action-drain` 执行，结果回写到 `result.tsv` 再显示在页面上。
+队列名必须在 `S2-` 前缀与字符白名单内、且存在于当前快照；驱动只能取自 `lpinfo -m`
+的实测枚举。请求超过 `S2P_ACTION_TTL` 秒即作废。
+
+`/etc/s2print/s2print.conf` 的 `S2P_WEB_ACTIONS` 决定开多少：
+
+| 值 | 页面可用 |
+| --- | --- |
+| `off` | 纯只读 |
+| `safe` | 重新扫描、打印测试页 |
+| `full`（默认） | 再加 删除队列、换驱动 |
+
+`full` 的含义是「任何能打开这个 fnOS 页面的登录账号都能删队列/换驱动」——fnOS 的页面
+由应用入口的 `allUsers` 决定可见范围，CGI 进程里拿不到登录账号，所以"限管理员"做不到。
+之所以仍默认 `full`：这条通道上开放的三个动作全部可逆（删队列后插拔 USB 或点"立即扫描"
+即可同名重建），真正的高风险动作是执行任意命令，而那从来不在这条通道上——它只认
+`rescan / test / del / set-driver` 四个动词，参数逐项强校验。只想给家人开放"能打印"
+不想让他们动队列时，把它改成 `safe`。
+
+页面动作每次执行都会追加一行到 `/var/log/s2print/action.log`，含队列名、结果和发起方 IP
+（拿不到账号，IP 是唯一可用的审计维度）。
+
+### 换驱动
+
+`换驱动` 修的是「队列已经建好但驱动选错」：自动选型在插上瞬间可能拿不到完整设备 ID、
+或当时驱动包还没装好，队列就落在 `raw`，而 `rescan` 对已存在的队列只做健康对齐、
+不会重选——于是 raw 队列永远没有升级路径。页面上三个入口等价于：
+
+```bash
+s2print set-driver <队列> auto              # 按当前设备信息重跑选型
+s2print set-driver <队列> model HL-2270DW   # 指定型号关键词, 必须唯一命中 lpinfo -m
+s2print set-driver <队列> raw               # 交回客户端驱动
+```
+
+换完会自动重发 Bonjour（彩色/双面等能力取自 PPD）；失败会回退到原驱动。
 
 ```bash
 s2print ui-snapshot   # 手动刷新页面数据源 /var/lib/s2print/ui.tsv

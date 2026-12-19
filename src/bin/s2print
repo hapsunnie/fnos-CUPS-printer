@@ -1,7 +1,7 @@
 #!/bin/bash
 # shellcheck shell=bash
 # =============================================================================
-#  s2print 1.1.1
+#  s2print 1.2.2
 #  把一台"不会上网"的 USB 打印机，变成 iOS/Android 可以直接打印的网络打印机
 #  组成: CUPS(IPP 服务端) + cups-filters(URF/PWG 转换) + avahi(Bonjour 广播)
 #  目标平台: fnOS(Debian 12 bookworm) / arm64
@@ -12,7 +12,7 @@
 #    3. 不碰数据盘 /vol1 /vol2 ..., 全部落在系统分区与 /var
 # =============================================================================
 
-S2P_VER="1.1.1"
+S2P_VER="1.2.2"
 S2P_HOME="/usr/local/s2print"
 S2P_ETC="/etc/s2print"
 S2P_CONF="$S2P_ETC/s2print.conf"
@@ -37,6 +37,11 @@ S2P_URF="DM3"                  # AirPrint URF 能力声明, 保守值
 S2P_HEALTH_CANCEL_STUCK="no"   # yes: 巡检时自动清理卡死作业
 S2P_STUCK_MINUTES="10"
 S2P_ADVERTISE_ALL="no"         # yes: 连同非本系统创建的队列一起广播
+
+# ---- 网页侧动作通道 ---------------------------------------------------------
+S2P_WEB_ACTIONS="full"         # off|safe|full  网页写操作: off 全关/safe 只开 重扫+测试页/full 再加 删队列+换驱动
+S2P_ACTION_DIR="/var/lib/s2print/action"   # 请求与结果的落盘目录(页面写, root 执行)
+S2P_ACTION_TTL="120"           # 请求有效期(秒), 超时作废, 防止页面上停留很久再点
 
 # ---- 颜色/日志 --------------------------------------------------------------
 if [ -t 1 ]; then
@@ -66,7 +71,8 @@ load_conf() {
   [ -f "$S2P_CONF" ] && . "$S2P_CONF"
   export S2P_QUEUE_PREFIX S2P_INCLUDE_NETWORK S2P_ENABLE_IPPUSB S2P_ENABLE_TLS \
          S2P_MDNS_MODE S2P_AUTO_PROVISION S2P_RAW_POLICY S2P_URF \
-         S2P_HEALTH_CANCEL_STUCK S2P_STUCK_MINUTES S2P_ADVERTISE_ALL
+         S2P_HEALTH_CANCEL_STUCK S2P_STUCK_MINUTES S2P_ADVERTISE_ALL \
+         S2P_WEB_ACTIONS S2P_ACTION_DIR S2P_ACTION_TTL
 }
 
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -429,6 +435,7 @@ provision_usb() { # provision_usb <uri>
     qset "$name" uri "$uri"
     qset "$name" mfg "$U_MFG"
     qset "$name" mdl "$U_MDL"
+    qset "$name" model "$model"
     qset "$name" driver "$model"
     qset "$name" note "$note"
     qset "$name" created "$(date '+%F %T')"
@@ -451,7 +458,7 @@ provision_ippusb() {
          -o printer-error-policy=retry-job; then
       run cupsenable "$q"; run cupsaccept "$q"
       [ "$DRY" = "1" ] || {
-        qset "$q" uri "$u"; qset "$q" driver "everywhere(driverless)"; qset "$q" note "IPP-over-USB 直通"
+        qset "$q" uri "$u"; qset "$q" driver "everywhere(driverless)"; qset "$q" model "everywhere"; qset "$q" note "IPP-over-USB 直通"
         log "队列已创建: $q  <-  $u  [driverless]"
       }
     else
@@ -476,7 +483,7 @@ provision_network() {
     if run lpadmin -p "$q" -E -v "$u" -m "$model" -o printer-is-shared=true \
          -o printer-error-policy=retry-job; then
       run cupsenable "$q"; run cupsaccept "$q"
-      [ "$DRY" = "1" ] || { qset "$q" uri "$u"; qset "$q" driver "$model"; qset "$q" note "网络打印机"; }
+      [ "$DRY" = "1" ] || { qset "$q" uri "$u"; qset "$q" driver "$model"; qset "$q" model "$model"; qset "$q" note "网络打印机"; }
       log "队列已创建: $q  <-  $u"
     fi
   done
@@ -730,7 +737,7 @@ start_cups() {
 
 install_units() {
   local f b
-  for f in "$S2P_HOME"/systemd/*.service "$S2P_HOME"/systemd/*.timer; do
+  for f in "$S2P_HOME"/systemd/*.service "$S2P_HOME"/systemd/*.timer "$S2P_HOME"/systemd/*.path; do
     [ -e "$f" ] || continue
     b=${f##*/}
     run install -m 0644 "$f" "/etc/systemd/system/$b"
@@ -741,6 +748,12 @@ install_units() {
   run systemctl enable s2print.service
   run systemctl enable s2print-health.timer
   run systemctl start s2print-health.timer
+  if [ "$DRY" != "1" ]; then
+    mkdir -p "$S2P_ACTION_DIR/q" 2>/dev/null
+    chmod 0733 "$S2P_ACTION_DIR" "$S2P_ACTION_DIR/q" 2>/dev/null
+  fi
+  run systemctl enable s2print-action.path
+  run systemctl start s2print-action.path
   log "systemd 单元与 udev 规则已就位"
 }
 
@@ -832,6 +845,14 @@ cmd_install() {
     log "已写入 $S2P_CONF"
   else
     info "保留已有配置 $S2P_CONF"
+    # 1.2.1 一次性迁移: 老的默认值 safe 升成 full(页面全功能)。只做一次, 之后尊重用户手改。
+    if [ ! -f "$S2P_ETC/.web-actions-1.2.1" ]; then
+      if grep -q '^S2P_WEB_ACTIONS="safe"' "$S2P_CONF" 2>/dev/null; then
+        run sed -i 's/^S2P_WEB_ACTIONS="safe"/S2P_WEB_ACTIONS="full"/' "$S2P_CONF"
+        log "页面写操作档位 safe -> full (可用 S2P_WEB_ACTIONS 改回)"
+      fi
+      run touch "$S2P_ETC/.web-actions-1.2.1"
+    fi
   fi
   backup_cups
 
@@ -895,10 +916,12 @@ cmd_uninstall() {
   [ "$1" = "--purge" ] && purge=1
   step "停止并移除 s2print 单元"
   run systemctl disable --now s2print-health.timer 2>/dev/null
+  run systemctl disable --now s2print-action.path 2>/dev/null
   run systemctl disable --now s2print.service 2>/dev/null
   run systemctl stop s2print-rescan.service 2>/dev/null
   run rm -f /etc/systemd/system/s2print.service /etc/systemd/system/s2print-health.service \
-           /etc/systemd/system/s2print-health.timer /etc/systemd/system/s2print-rescan.service
+           /etc/systemd/system/s2print-health.timer /etc/systemd/system/s2print-rescan.service \
+           /etc/systemd/system/s2print-action.service /etc/systemd/system/s2print-action.path
   run systemctl daemon-reload
 
   step "移除 udev 规则"
@@ -1122,31 +1145,26 @@ cmd_add() {
   [ "$raw" = "1" ] && model="raw"
 
   add_queue "$name" "$uri" "$model" "manual:$uri"
-  qset "$name" uri "$uri"; qset "$name" driver "$model"; qset "$name" note "手动添加"
+  qset "$name" uri "$uri"; qset "$name" model "$model"; qset "$name" driver "$model"; qset "$name" note "手动添加"
   log "已添加队列 $name (驱动 $model)"
   render_mdns
   ui_snapshot >/dev/null 2>&1 || true
 }
 
-cmd_del() {
-  need_root; load_conf
+queue_delete() { # queue_delete <队列> -> 0 成功; 不打印, 不 need_root
   local q="$1"
-  [ -n "$q" ] || die "用法: s2print del <队列名>"
-  lpadmin -x "$q" || die "删除失败: $q"
+  lpadmin -x "$q" >/dev/null 2>&1 || return 1
   qdrop "$q"
-  rm -f "$S2P_AVAHI/${S2P_PREFIX}${q}.service"
-  systemctl try-reload-or-restart avahi-daemon
-  log "已删除队列 $q"
+  rm -f "$S2P_AVAHI/${S2P_PREFIX}${q}.service" 2>/dev/null
+  systemctl try-reload-or-restart avahi-daemon >/dev/null 2>&1 || true
   ui_snapshot >/dev/null 2>&1 || true
+  return 0
 }
 
-cmd_test() {
-  need_root; load_conf
-  local q="${1:-$(our_queues | head -1)}"
-  [ -n "$q" ] || die "没有可用队列"
-  local f=/usr/share/cups/data/testprint
+queue_test() { # queue_test <队列> -> 0 已提交
+  local q="$1" f=/usr/share/cups/data/testprint
   if [ ! -f "$f" ]; then
-    f=$(mktemp /tmp/s2print-test.XXXXXX.ps)
+    f=$(mktemp /tmp/s2print-test.XXXXXX.ps) || return 1
     cat > "$f" <<'PS'
 %!PS-Adobe-3.0
 /Helvetica findfont 18 scalefont setfont
@@ -1154,13 +1172,244 @@ cmd_test() {
 /Helvetica findfont 11 scalefont setfont
 72 670 moveto (If you can read this on paper, the whole chain works.) show
 72 640 moveto (CUPS -> filter -> USB -> printer) show
-72 610 moveto (Potrait line / fill test below) show
 newpath 72 560 moveto 520 560 lineto 520 640 lineto 72 640 lineto closepath stroke
-72 60 moveto (s2print 1.1.1) show
 showpage
 PS
   fi
-  lp -d "$q" -t "s2print-test" "$f" && log "测试页已提交到 $q, 用 s2print status 观察作业"
+  lp -d "$q" -t "s2print-test" "$f" >/dev/null 2>&1 || return 1
+  return 0
+}
+
+cmd_del() {
+  need_root; load_conf
+  local q="$1"
+  [ -n "$q" ] || die "用法: s2print del <队列名>"
+  queue_delete "$q" || die "删除失败: $q"
+  log "已删除队列 $q"
+}
+
+cmd_test() {
+  need_root; load_conf
+  local q="${1:-$(our_queues | head -1)}"
+  [ -n "$q" ] || die "没有可用队列"
+  queue_test "$q" || die "提交失败: $q (可执行 s2print doctor 查看)"
+  log "测试页已提交到 $q, 用 s2print status 观察作业"
+}
+
+# =============================================================================
+#  网页侧动作通道 (action spool)
+#  页面只写请求文件, 不执行任何命令; 这里由 root 按白名单执行并把结果写回
+# =============================================================================
+driver_candidates() { # driver_candidates <厂商> <型号或关键词> <条数>
+  local mfg="$1" word="$2" n="${3:-5}" LPM
+  LPM=$(mktemp "${TMPDIR:-/tmp}/s2p-cand.XXXXXX") || return 0
+  lpinfo -m 2>/dev/null > "$LPM"
+  awk -v m="$(printf '%s' "$mfg" | tr 'A-Z' 'a-z' | tr -d ' /_.()[],-')" \
+      -v w="$(printf '%s' "$word" | tr 'A-Z' 'a-z' | tr -d ' /_.()[],-')" -v n="$n" '
+    function sq(s, r,i,c){ r=""; for(i=1;i<=length(s);i++){ c=substr(s,i,1);
+      if (c ~ /[A-Za-z0-9]/) r=r c } return tolower(r) }
+    { L=sq($0)
+      if (w!="" && index(L,w)==0) next
+      if (m!="" && index(L,m)==0) next
+      print $1; c++
+      if (c>=n) exit }' "$LPM"
+  rm -f "$LPM"
+}
+
+SET_MSG=""; SET_CANDS=""
+
+set_driver_core() { # set_driver_core <队列> <auto|raw|model> <关键词>
+  local q="$1" mode="$2" kw="$3" cur drv uri mfg mdl id LPM rc=0 out
+  SET_MSG=""; SET_CANDS=""
+  own_queue_ok "$q" || { SET_MSG="队列不存在, 或不是 $S2P_QUEUE_PREFIX- 开头的本应用队列"; return 1; }
+  cur=$(qget model 2>/dev/null) || cur=""
+  [ -n "$cur" ] || cur="-"
+
+  case "$mode" in
+    raw) drv="raw" ;;
+    auto)
+      uri=$(device_uri_of "$q")
+      mfg=$(qget mfg 2>/dev/null) || mfg=""
+      mdl=$(qget mdl 2>/dev/null) || mdl=""
+      case "$uri" in usb://*) uri_parts "$uri"; mfg="$U_MFG"; mdl="$U_MDL";; esac
+      if [ -z "$mdl" ]; then SET_MSG="读不到该队列的机型信息, 请改用“型号关键词”"; return 1; fi
+      id=$(ieee_id_of "$mfg" "$mdl" 2>/dev/null || true)
+      select_driver "$mfg" "$mdl" "$id" || true
+      drv="$SEL_MODEL"
+      if [ -z "$drv" ]; then
+        SET_CANDS=$(driver_candidates "$mfg" "$mdl" 5)
+        SET_MSG="自动重选没有得到可用驱动 (${SEL_NOTE:-无匹配驱动})"
+        return 1
+      fi ;;
+    model)
+      if [ -z "$kw" ]; then SET_MSG="请填写型号关键词"; return 1; fi
+      LPM=$(mktemp "${TMPDIR:-/tmp}/s2p-models.XXXXXX") || { SET_MSG="临时文件创建失败"; return 1; }
+      lpinfo -m 2>/dev/null > "$LPM"
+      out=$(awk -v k="$(printf '%s' "$kw" | tr 'A-Z' 'a-z' | tr -d ' /_.()[],-')" '
+        function sq(s, r,i,c){ r=""; for(i=1;i<=length(s);i++){ c=substr(s,i,1);
+          if (c ~ /[A-Za-z0-9]/) r=r c } return tolower(r) }
+        index(sq($0),k)>0 { print $1; c++; if (c>1) exit 3 }' "$LPM")
+      rc=$?
+      drv=$(printf '%s\n' "$out" | head -1)
+      rm -f "$LPM"
+      if [ "$rc" = "3" ]; then
+        SET_CANDS=$(driver_candidates "" "$kw" 5)
+        SET_MSG="关键词命中多条, 请从候选中选择"
+        return 1
+      fi
+      if [ -z "$drv" ]; then
+        SET_CANDS=$(driver_candidates "" "$kw" 5)
+        SET_MSG="没有匹配的驱动"
+        return 1
+      fi ;;
+    *) SET_MSG="未知方式"; return 1 ;;
+  esac
+
+  if [ "$drv" = "$cur" ]; then SET_MSG="当前已经是 $drv, 无需改动"; return 0; fi
+  if ! lpadmin -p "$q" -m "$drv" >/dev/null 2>&1; then
+    SET_MSG="应用驱动失败: $drv"
+    return 1
+  fi
+  cupsenable "$q" >/dev/null 2>&1 || true
+  cupsaccept "$q" >/dev/null 2>&1 || true
+  if ! lpstat -p "$q" >/dev/null 2>&1; then
+    [ "$cur" != "-" ] && lpadmin -p "$q" -m "$cur" >/dev/null 2>&1
+    SET_MSG="切换后队列不可用, 已回退到 $cur"
+    return 1
+  fi
+  qset "$q" driver_prev "$cur"
+  qset "$q" driver "$drv"
+  qset "$q" model "$drv"
+  qset "$q" driver_note "驱动于 $(date '+%F %T') 由 $cur 换为 $drv"
+  render_mdns >/dev/null 2>&1 || true
+  ui_snapshot >/dev/null 2>&1 || true
+  SET_MSG="驱动已切换为 $drv"
+  return 0
+}
+
+action_verb_allowed() { # 0 = 允许
+  case "${S2P_WEB_ACTIONS:-full}" in
+    off)  return 1 ;;
+    safe) case "$1" in rescan|test) return 0;; *) return 1;; esac ;;
+    *)    case "$1" in rescan|test|del|set-driver) return 0;; *) return 1;; esac ;;
+  esac
+}
+
+queue_ok() {
+  case "$1" in ""|*[!A-Za-z0-9._-]*) return 1;; esac
+  [ ${#1} -le 48 ] || return 1
+  lpstat -p "$1" >/dev/null 2>&1
+}
+
+own_queue_ok() {
+  queue_ok "$1" || return 1
+  case "$1" in "$S2P_QUEUE_PREFIX"-*) return 0;; *) return 1;; esac
+}
+
+action_result() { # action_result <verb> <ok|err> <queue> <message> [candidates]
+  local f="$S2P_ACTION_DIR/result.tsv" c src
+  # 候选是多行的, result.tsv 必须是单行: 换行压成逗号, 页面再拆回按钮
+  c=$(printf '%s' "${5:-}" | tr -d '\r' | tr '\n' ',' | sed -e 's/,,*/,/g' -e 's/,$//')
+  mkdir -p "$S2P_ACTION_DIR" 2>/dev/null
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$1" "$2" "$3" "$4" "$c" > "$f" 2>/dev/null
+  mkdir -p "$S2P_LOGDIR" 2>/dev/null
+  # 页面侧拿不到登录账号, 审计只能记"哪台机器点的": ip 来自 CGI 的 REMOTE_ADDR
+  src=""
+  [ -n "${ACT_IP:-}" ] && src="from=$ACT_IP"
+  [ -n "${ACT_UA:-}" ] && src="$src${src:+ }ua=$ACT_UA"
+  printf '%s [%s] %-10s %-24s %s %s %s\n' "$(_ts)" "$2" "$1" "$3" "$4" "${c:+cand=$c}" "$src" \
+    >> "$S2P_LOGDIR/action.log" 2>/dev/null
+  return 0
+}
+
+cmd_action_drain() {
+  need_root; load_conf
+  local d f verb queue mode kw age now n=0
+  d="$S2P_ACTION_DIR/q"
+  [ -d "$d" ] || return 0
+  if [ "${S2P_WEB_ACTIONS:-full}" = "off" ]; then
+    rm -f "$d"/*.req 2>/dev/null
+    return 0
+  fi
+  if have flock; then
+    exec 9>/run/s2print-action.lock 2>/dev/null
+    flock -w 30 9 || warn "等待动作锁超时, 本次不执行"
+  fi
+  # 正在执行标记: 页面据此 3 秒重刷, 覆盖"请求已读走、结果还没写"的空窗
+  : > "$S2P_ACTION_DIR/busy" 2>/dev/null || true
+  trap 'rm -f "$S2P_ACTION_DIR/busy" 2>/dev/null' EXIT
+  now=$(date +%s)
+  local pass more
+  for pass in 1 2 3; do
+  more=0
+  for f in "$d"/*.req; do
+    [ -e "$f" ] || continue
+    n=$((n+1))
+    verb=""; queue=""; mode=""; kw=""; ACT_IP=""; ACT_UA=""
+    while IFS='=' read -r k v; do
+      case "$k" in
+        verb)  verb="$v";;
+        queue) queue="$v";;
+        mode)  mode="$v";;
+        kw)    kw="$v";;
+        ip)    ACT_IP="$v";;
+        ua)    ACT_UA="$v";;
+      esac
+    done < "$f" 2>/dev/null
+    age=$(( now - $(stat -c %Y "$f" 2>/dev/null || echo "$now") ))
+    rm -f "$f" 2>/dev/null
+
+    if [ "$age" -gt "${S2P_ACTION_TTL:-120}" ]; then
+      action_result "${verb:-?}" err "${queue:--}" "请求超过 ${S2P_ACTION_TTL:-120} 秒已作废, 请刷新页面重试"; continue
+    fi
+    if ! action_verb_allowed "$verb"; then
+      action_result "${verb:-?}" err "${queue:--}" "当前设置(${S2P_WEB_ACTIONS})不允许该操作"; continue
+    fi
+
+    case "$verb" in
+      rescan)
+        cmd_rescan >/dev/null 2>&1
+        action_result rescan ok "-" "已重新发现设备并补建队列" ;;
+      test)
+        if own_queue_ok "$queue"; then
+          if queue_test "$queue"; then
+            action_result test ok "$queue" "测试页已提交, 稍等片刻看出纸"
+          else
+            action_result test err "$queue" "提交失败, 可执行 sudo s2print doctor 查看"
+          fi
+        else
+          action_result test err "$queue" "队列不存在或不是本应用创建的"
+        fi ;;
+      del)
+        if own_queue_ok "$queue"; then
+          if queue_delete "$queue"; then
+            action_result del ok "$queue" "已删除队列 $queue"
+          else
+            action_result del err "$queue" "删除失败"
+          fi
+        else
+          action_result del err "$queue" "只允许删除 $S2P_QUEUE_PREFIX- 开头的队列"
+        fi ;;
+      set-driver)
+        if own_queue_ok "$queue"; then
+          if set_driver_core "$queue" "${mode:-auto}" "$kw"; then
+            action_result set-driver ok "$queue" "$SET_MSG"
+          else
+            action_result set-driver err "$queue" "$SET_MSG" "$SET_CANDS"
+          fi
+        else
+          action_result set-driver err "$queue" "队列不存在或不是本应用创建的"
+        fi ;;
+      *)
+        action_result "${verb:-?}" err "-" "未知操作" ;;
+    esac
+  done
+  for f in "$d"/*.req; do [ -e "$f" ] && { more=1; break; }; done
+  [ "$more" = "1" ] || break
+  done
+  [ "$n" -gt 0 ] && info "本次处理了 $n 个页面动作"
+  rm -f "$S2P_ACTION_DIR/busy" 2>/dev/null || true
+  return 0
 }
 
 cmd_mdns() { need_root; load_conf; render_mdns; }
@@ -1204,6 +1453,7 @@ ui_snapshot() {
     printf 'meta\thost\t%s\n' "$(hostname 2>/dev/null)"
     printf 'meta\tip\t%s\n' "$(local_ipv4)"
     printf 'meta\ttls\t%s\n' "$(tls_enabled && echo on || echo off)"
+    printf 'meta\tactions\t%s\n' "${S2P_WEB_ACTIONS:-safe}"
     printf 'svc\tcups\t%s\n' "$(systemctl is-active cups 2>/dev/null || echo unknown)"
     printf 'svc\tavahi\t%s\n' "$(systemctl is-active avahi-daemon 2>/dev/null || echo unknown)"
     printf 'svc\tport631\t%s\n' "$n631"
@@ -1224,6 +1474,7 @@ ui_snapshot() {
       adv=0; [ -f "$S2P_AVAHI/${S2P_PREFIX}${q}.service" ] && adv=1
       col=F; [ "$(ppd_attr "$q" ColorDevice 2>/dev/null)" = "True" ] && col=T
       dup=F; ppd_attr "$q" Duplex >/dev/null 2>&1 && dup=T
+      printf 'qdrv\t%s\t%s\n' "$q" "$(qget model 2>/dev/null)"
       printf 'queue\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "$q" "$ty" "$uri" "$st" "$jobs" "$drv" "$adv" "$col" "$dup"
     done
@@ -1283,6 +1534,9 @@ s2print $S2P_VER — USB 打印机 -> AirPrint / Mopria 网络打印机
   s2print add --uri <URI> ...    手动添加队列
   s2print del <队列>
   s2print test [队列]            打测试页
+  s2print set-driver <队列> [auto|raw|model <关键词>]
+                                 换驱动(页面"换驱动"按钮的等价命令)
+  s2print action-drain           执行页面提交的动作(由 .path 单元触发, 一般不用手调)
   s2print mdns                   重发 Bonjour 广播
   s2print ui-snapshot            刷新内嵌页面用的状态快照
   s2print tls on|off             开关 ipps://
@@ -1320,6 +1574,12 @@ main() {
     add) cmd_add "$@";;
     del) cmd_del "$@";;
     test) cmd_test "$@";;
+    set-driver)
+      need_root; load_conf
+      local sd_q="${1:-}" sd_mode="${2:-auto}" sd_kw="${3:-}"
+      [ -n "$sd_q" ] || die "用法: s2print set-driver <队列> [auto|raw|model <关键词>]"
+      if set_driver_core "$sd_q" "$sd_mode" "$sd_kw"; then log "$SET_MSG"; else err "$SET_MSG"; exit 1; fi ;;
+    action-drain) cmd_action_drain ;;
     mdns) cmd_mdns;;
     ui-snapshot) cmd_ui_snapshot;;
     tls) cmd_tls "$@";;

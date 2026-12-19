@@ -2,6 +2,26 @@
 
 产物一律放在 `dist/`（当前版本）与 `Previous_Versions/<版本>/`（历史版本），每个产物旁边都有 `.sha256`；`.fpk` 另附 `.contents.txt` 逐文件指纹。
 
+## 1.2.2 — 2026-12-20
+
+- 页面动作结果**即时回显**：提交后 CGI 原地等结果（约 0.5～2 秒），不再依赖 45 秒周期重载；drain 执行期间落 `busy` 标记，页面据此把刷新节拍降到 3 秒，覆盖「请求已读走、结果未写出」的空窗。
+- 真机实测：点「打印测试页」→ 结果条秒出 → 同名 CUPS 作业出纸，页面时间戳与打印页 `Created at` 同源。
+
+## 1.2.1 — 2026-12-20
+
+- `S2P_WEB_ACTIONS` 默认 `full`：装完即可在页面删队列、换驱动，日常管理不必再进 SSH。三档 `off|safe|full` 仍可切。
+- 一次性迁移：安装时若配置仍是 `safe` 且无 `1.2.1` 标记，改为 `full` 并落标记；已手改过的配置不动。
+- 审计补维度：请求带上 `REMOTE_ADDR` / `User-Agent`，`/var/log/s2print/action.log` 记 `from=` 与 `ua=`。
+
+## 1.2.0 — 2026-12-20
+
+- 页面写操作上线：`rescan` / `test` / `del` / `set-driver` 四个动作。页面进程不执行任何命令，只把动词与枚举参数写成请求文件，由 root 侧 `s2print-action.path` 触发 `s2print action-drain` 执行，结果回写 `result.tsv`。
+- 通道护栏：动词白名单（三档开关控制）、队列名双校验且限 `S2-` 前缀、驱动只能取自 `lpinfo -m` 实测枚举、请求 120 秒 TTL、drain 侧 `flock` 互斥、只读状态快照不受影响。
+- 新增 `s2print set-driver <队列> [auto|raw|model <关键词>]`：为已建队列重新选型。此前已存在的队列只做健康对齐，一旦建成 `raw` 队列便没有升级路径。
+- 新增 `s2print action-drain` 与两个单元 `s2print-action.service` / `s2print-action.path`；`install_units` 统一遍历 `*.service|*.timer|*.path`。
+- 状态快照新增 `meta actions` 与 `qdrv` 段，页面据此渲染按钮行与当前驱动。
+- `.fpk` 载荷 19 个文件 / 26 条目。
+
 ## 1.1.1 — 2026-12-19
 
 - 应用内页面入口按 fnOS 官方模板对齐：`manifest` 改 `ctl_stop=true`（应用中心显示运行状态与「打开」）、`ui/config` 不再声明 `port`、图标改名 `images/icon-{0}.png` → `icon-64.png` / `icon-256.png`、补齐 `cmd/main` 的 `start` / `stop` / `status`。

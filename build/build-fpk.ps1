@@ -5,7 +5,7 @@
 # =============================================================================
 [CmdletBinding()]
 param(
-    [string]$Version  = "1.1.1",
+    [string]$Version  = "1.2.2",
     [string]$Platform = "arm"
 )
 
@@ -81,6 +81,8 @@ $appMap = @(
     @{ Src = "systemd\s2print-rescan.service";     Dst = "systemd\s2print-rescan.service" },
     @{ Src = "systemd\s2print-health.service";     Dst = "systemd\s2print-health.service" },
     @{ Src = "systemd\s2print-health.timer";       Dst = "systemd\s2print-health.timer" },
+    @{ Src = "systemd\s2print-action.service";     Dst = "systemd/s2print-action.service" },
+    @{ Src = "systemd\s2print-action.path";        Dst = "systemd/s2print-action.path" },
     @{ Src = "udev\99-s2print.rules";             Dst = "udev\99-s2print.rules" },
     @{ Src = "ui\config";                          Dst = "ui/config" },
     @{ Src = "ui\index.cgi";                       Dst = "ui/index.cgi" },
@@ -133,7 +135,7 @@ if ($declared.Trim() -ne $actual) { Fail "checksum 不符: 包内=$declared 实�
 Say "  [ok] checksum 匹配 app.tgz ($actual)" Green
 
 $entries = & tar -tzf (Join-Path $work "app.tgz")
-foreach ($need in @("bin/s2print", "etc/cupsd.conf", "etc/cups-files.conf", "systemd/s2print.service", "udev/99-s2print.rules",
+foreach ($need in @("bin/s2print", "etc/cupsd.conf", "etc/cups-files.conf", "systemd/s2print.service", "systemd/s2print-action.service", "systemd/s2print-action.path", "udev/99-s2print.rules",
                     "ui/config", "ui/index.cgi", "ui/index.html", "ui/images/icon-64.png", "ui/images/icon-256.png")) {
     if (-not ($entries -contains $need)) { Fail "app.tgz 缺少 $need" }
 }

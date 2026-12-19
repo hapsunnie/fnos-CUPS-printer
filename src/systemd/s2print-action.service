@@ -1,0 +1,10 @@
+[Unit]
+Description=s2print 页面动作执行器（白名单）
+Documentation=file:/usr/local/s2print/README.md
+After=cups.service avahi-daemon.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/s2print/bin/s2print action-drain
+TimeoutStartSec=120
