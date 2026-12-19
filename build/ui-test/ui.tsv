@@ -1,0 +1,12 @@
+meta	version	1.1.0
+meta	time	2026-12-19 21:48:02
+meta	host	trim.local
+meta	ip	192.168.1.251
+meta	tls	on
+svc	cups	active
+svc	avahi	active
+svc	port631	2
+svc	mdns	1
+queue	S2-HP-Color_LaserJet_CP1215	HP Color LaserJet CP1215	usb://HP/Color%20LaserJet%20CP1215?serial=LJ20Z8G	空闲	0	foo2zjs:0/ppd/foo2zjs/HP-Color_LaserJet_CP1215.ppd	1	T	F
+queue	S2-Brother-HL-2270DW	Brother HL-2270DW series	usb://Brother/HL-2270DW%20series?serial=U63841F1	打印中	2	brlaser:0/br2270dw.ppd	1	F	T
+pending	usb://Samsung/ML-1660%20Series?serial=9B4F	Samsung	ML-1660 Series

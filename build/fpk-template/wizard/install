@@ -1,0 +1,19 @@
+[
+  {
+    "stepTitle": "网络打印",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "本应用会把插在这台 NAS 上的 USB 打印机接入局域网，供 iPhone / iPad（AirPrint）与 Android（Mopria）在系统打印面板中直接使用。"
+      },
+      {
+        "type": "tips",
+        "helpText": "安装过程会：安装 CUPS 与打印驱动、接管 CUPS 配置（原配置自动备份，可一键还原）、创建打印队列、在局域网发布 Bonjour 广播。改动仅限 /etc/cups、/etc/avahi/services/s2print-* 与本应用目录，不触碰存储空间中的任何数据。"
+      },
+      {
+        "type": "tips",
+        "helpText": "安装完成后把打印机用 USB 连到 NAS 即可自动识别；未连接打印机不影响安装，插上后会自动建队列。"
+      }
+    ]
+  }
+]

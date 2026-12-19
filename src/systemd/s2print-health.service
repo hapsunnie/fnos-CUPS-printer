@@ -1,0 +1,8 @@
+[Unit]
+Description=s2print 队列健康巡检
+After=cups.service avahi-daemon.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/s2print/bin/s2print health
+TimeoutStartSec=120

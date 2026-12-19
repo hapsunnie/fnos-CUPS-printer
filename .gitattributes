@@ -1,0 +1,12 @@
+# 统一 LF：载荷被断言不允许出现 CR
+* text=auto eol=lf
+
+*.png binary
+*.PNG binary
+*.fpk binary
+*.run binary
+*.exe binary
+
+# 指纹与校验值按原字节保存，不做行尾转换
+*.contents.txt -text
+*.sha256 -text

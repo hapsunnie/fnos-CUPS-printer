@@ -1,0 +1,13 @@
+# 打包工作目录（build-fpk.ps1 每次重建）
+/fpk/
+
+# 临时与系统文件
+*.tmp
+*.bak
+*.log
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# 失败时的解包残留
+/_unpacked/

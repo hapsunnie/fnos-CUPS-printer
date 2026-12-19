@@ -1,0 +1,29 @@
+#!/bin/bash
+# s2print · 升级完成: 刷新程序文件并对齐配置/队列
+# 输出同时进 应用中心升级日志(stdout) 和 $TRIM_PKGVAR/upgrade.log
+
+VAR="${TRIM_PKGVAR:-/tmp}"
+mkdir -p "$VAR" 2>/dev/null
+LOG="$VAR/upgrade.log"
+
+{
+    echo "== $(date '+%F %T') upgrade_callback"
+
+    if [ -n "${TRIM_APPDEST:-}" ] && [ -d "$TRIM_APPDEST" ]; then
+        chmod +x "$TRIM_APPDEST/bin/s2print" 2>/dev/null
+        chmod +x "$TRIM_APPDEST/ui/index.cgi" 2>/dev/null
+        mkdir -p /usr/local/s2print || exit 1
+        cp -a "$TRIM_APPDEST"/. /usr/local/s2print/ || exit 1
+        chmod +x /usr/local/s2print/bin/s2print || exit 1
+        chmod +x /usr/local/s2print/ui/index.cgi 2>/dev/null
+    fi
+
+    if [ -x /usr/local/s2print/bin/s2print ]; then
+        /usr/local/s2print/bin/s2print __install --yes
+    else
+        echo "[x] 升级后未找到 s2print, 跳过配置对齐"
+        exit 1
+    fi
+} 2>&1 | tee -a "$LOG"
+
+exit ${PIPESTATUS[0]}

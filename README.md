@@ -1,0 +1,149 @@
+# fnos-CUPS打印机服务 · s2print
+
+把插在 fnOS NAS 上的 USB 打印机，变成手机能直接打印的网络打印机：iPhone / iPad 在系统打印面板里直接勾到，Android 通过默认打印服务发现，Windows / macOS 用 `ipp://` / `ipps://` 手动添加。
+
+打印机本身不需要有网口，也不需要支持 AirPrint —— Bonjour 广播与协议转换都在 NAS 上完成。装完在 fnOS 桌面点「网络打印」图标，就在应用内页面里看到当前队列、状态和打印地址，不额外监听任何端口。
+
+当前预发布版本：**1.1.1**（arm64），历史版本见 `Previous_Versions/`。
+
+## 仓库结构
+
+```
+fnos-CUPS打印机服务/
+├── README.md                    本文件
+├── CHANGELOG.md                 版本记录
+├── LICENSE                      MIT
+├── 网络打印机设计文档.html        完整设计文档（架构、协议、驱动矩阵、故障矩阵、校验记录）
+├── src/                         源码（打包的唯一来源）
+│   ├── bin/s2print              主程序（bash，1333 行，含安装器与全部子命令）
+│   ├── etc/{s2print.conf,cupsd.conf,cups-files.conf}
+│   ├── systemd/                 s2print / rescan / health(.service+.timer)
+│   ├── udev/99-s2print.rules    插拔即重扫
+│   ├── ui/                      应用内页面（config 入口声明 / index.cgi / index.html）
+│   └── README.md                包内说明（会装进 /usr/local/s2print）
+├── build/
+│   ├── build.ps1                打 .run（参数 -Version）
+│   ├── build-fpk.ps1            打 .fpk（参数 -Version / -Platform）
+│   ├── fpk-template/            manifest、config/{privilege,resource}、wizard/install、cmd/×9、双套图标
+│   ├── ui-test/ui.tsv           页面渲染用的仿真快照
+│   └── tools/fnpack.exe         fnOS 官方打包器 1.3.4（Windows x64）
+├── dist/                        当前版本产物
+│   ├── s2print-1.1.1-arm.fpk            应用中心侧载包（42,206 B）
+│   ├── s2print-1.1.1-arm.fpk.sha256
+│   ├── s2print-1.1.1-arm.fpk.contents.txt
+│   ├── s2print-1.1.1.run                自解压安装包（61,187 B）
+│   └── s2print-1.1.1.run.sha256
+└── Previous_Versions/
+    ├── 1.0.1/                   首个版本（.fpk + .run + 校验）
+    └── 1.1.0/                   加入应用内页面（.fpk + .run + 校验）
+```
+
+## 安装
+
+### 形态一：fnOS 应用中心（推荐）
+
+1. 取 `dist/s2print-1.1.1-arm.fpk`；
+2. fnOS → 应用中心 → 右上「手动安装」→ 选择该 fpk；
+3. 装完即生效，插上打印机会自动建队列，桌面出现「网络打印」图标。
+
+`install_type=root`（装到系统分区），应用中心不提供「停止」按钮（`cupsd` 是系统服务，停了会影响该机所有队列），卸载时按提示决定是否保留队列与备份。
+
+命令行安装：已装过本应用时 `appcenter-cli install-fpk` 只回一句 `is installed`、不会升级；把 fpk 解开成开发目录后用 `appcenter-cli install-local -d <目录>`（目录里需有 `manifest`、`cmd/`、`config/`、`wizard/`、`app/`，其中 `app.tgz` 要展开成 `app/`），它走完整的卸载→安装流程。
+
+### 形态二：自解压包 `s2print-1.1.1.run`
+
+```bash
+sha256sum -c s2print-1.1.1.run.sha256
+sudo ./s2print-1.1.1.run --self-test     # 逐文件比对包内清单
+sudo ./s2print-1.1.1.run                 # 交互确认后安装
+sudo ./s2print-1.1.1.run --dry-run --yes # 只看不动
+sudo ./s2print-1.1.1.run --offline-dir /path/to/debs  # 无外网时装依赖
+```
+
+两种形态的安装落点一致：程序 `/usr/local/s2print`、CLI `/usr/local/bin/s2print`、配置 `/etc/s2print/s2print.conf`、CUPS 备份 `/var/lib/s2print/backup/<时间戳>`，可以互相覆盖。差别只有一处：`.run` 载荷是 10 个运行文件、**不含 `ui/` 页面四文件**（自检报 `10 个文件`），应用内页面由 `.fpk` 携带并在 fnOS 桌面挂载；两种形态都会写状态快照 `/var/lib/s2print/ui.tsv`。
+
+## 应用内页面
+
+入口：fnOS 桌面 →「网络打印」图标，以应用内窗口（iframe）打开，**不新开浏览器标签、不监听独立端口**。
+
+页面走 fnOS 自带的同源 CGI 路径 `/cgi/ThirdParty/s2print/index.cgi/`，由 `ui/index.cgi` 现场读取状态快照 `/var/lib/s2print/ui.tsv` 渲染 HTML。快照由 root 侧在这些时机刷新：
+
+| 时机 | 触发者 |
+|---|---|
+| 安装完成 | `install_callback` → `s2print __install` |
+| 插拔打印机 / 重扫 | `udev` → `s2print-rescan.service` |
+| 每 5 分钟巡检 | `s2print-health.timer` |
+| 手动 | `sudo s2print ui-snapshot`，或页面右上「刷新」 |
+
+页面内容：三格状态（CUPS 服务 / 631 监听 / Bonjour 广播数量）、每台打印机一张卡片（机型名、队列名、USB 接口、驱动、状态、排队作业数、广播与彩色/双面能力、`ipp://` 与 `ipps://` 打印地址），以及「已插上、等待入列」的设备。每 45 秒自动重载一次。
+
+页面只读：不提供建队列、删队列、打测试页等写操作，避免网页侧变成 root 入口；这些仍在命令行做。
+
+入口声明的四条硬要求（照 fnOS 官方 `fnpack create` 模板）：`manifest` 里 `ctl_stop=true` 才会显示运行状态与「打开」，`ctl_stop=false` 会被当成无进程应用、点了没反应；`ui/config` 走同源反代时**不声明 `port`**（写空串会拼出坏 URL）；图标必须叫 `images/icon-{0}.png` 且落盘为 `icon-64.png` / `icon-256.png`；`cmd/main` 提供 `start` / `stop` / `status` 三个动词（`status` 0=运行、3=未运行），本应用里它只探 `cups` 是否在跑，不额外起进程。
+
+依赖安装是「先查后装」：先用 `dpkg-query` 判断 18 个依赖，全已装就整段跳过 apt（真机升级实测 0 秒）；缺的包合并成一次 `apt-get install` 调用，失败才刷新索引重试一次——避免逐包调用、每次都重建一遍依赖树而让进度条长时间停在半路。
+
+## 日常使用
+
+```bash
+s2print status          # 队列 / URI / 驱动 / 广播 / 日志尾部，一屏
+s2print doctor          # 逐项体检
+s2print explain 型号     # 打印驱动选型决策
+s2print rescan          # 重扫设备补齐队列
+s2print ui-snapshot     # 只刷新应用内页面的状态快照
+s2print test            # 打内置测试页
+s2print mdns            # 重写并重载 Bonjour 广播
+s2print tls on|off      # 开关 _ipps._tcp + 自签证书
+s2print uninstall       # 卸载（--purge 连队列与备份一起清）
+```
+
+## 重新打包
+
+```powershell
+# .run
+pwsh -File build\build.ps1 -Version 1.1.1
+
+# .fpk（依赖 build\tools\fnpack.exe）
+pwsh -File build\build-fpk.ps1 -Version 1.1.1 -Platform arm
+```
+
+`build.ps1` 统一把载荷转 LF、生成逐文件 SHA256 与整体 SHA256，并断言产物内无 CR。`.run` 是逐字节可重现的：同样的源码 + 同样的版本号，打出来 SHA256 一定相同。
+
+`build-fpk.ps1` 会展开模板 → 填入版本与平台 → 调用 fnpack → 回读包内 `checksum` 与 `app.tgz` 实际 MD5 比对 → 断言载荷条目齐全（含 `ui/` 四个入口文件）→ 断言 cmd 脚本与 `ui/index.cgi` 无 CR → 生成 `dist/<产物>.contents.txt`（包内每个文件的 SHA256 + 大小）。fnpack 会把打包时刻写进条目头，所以 `.fpk` 的 SHA256 每次打包都会变 —— 追溯以 `contents.txt` 为准，不以包级哈希为准。
+
+## 当前校验值（1.1.1）
+
+| 文件 | 大小 | SHA256 |
+|---|---|---|
+| s2print-1.1.1-arm.fpk | 42,206 B | `6d6fb52368044a746f51f20d8deb4223da1181a4bfc12bb23f9f424e86fda411` |
+| s2print-1.1.1.run | 61,187 B | `90ab9fd24b5b0ef811b2c47e6dc485c3e1da862a2332fe02c64f11fdee883e13` |
+
+fpk 包内 `app.tgz` 的 MD5 由每次打包写入，不做固定值披露；逐文件指纹见 `dist/s2print-1.1.1-arm.fpk.contents.txt`（17 个文件），`app.tgz` 共 24 条目。
+
+## 客户端支持矩阵（真机实测）
+
+| 客户端 | 入口 | 结果 |
+|---|---|---|
+| iPhone / iPad | 系统打印面板 | 直接出现，可打 |
+| 荣耀（Android） | 系统默认打印服务 | 直接出现，可打 |
+| 小米 / 红米（HyperOS） | 系统自带打印面板、米家 | **不可见**：这两个入口只扫 Wi-Fi 直连打印机，不实现 mDNS/IPP 发现 |
+| 小米 / 红米（HyperOS） | Mopria Print Service | 可见并可打（需关闭手机“Wi-Fi Direct”开关，否则条目是灰的、点不进去） |
+| Windows / macOS | 手动添加 `ipp://<NAS-IP>:631/printers/<队列>` | 系统自动下载 PPD |
+
+## 已验证 / 未验证
+
+已验证（真机）：fnOS arm64 应用中心侧载安装成功（安装日志 `msg=success`），自动识别 USB 上的 HP Color LaserJet CP1215 并建队列；iPhone、荣耀手机在系统打印面板直接看到；小米装 Mopria 后可见并通过测试页**实际出纸**。应用内页面在 fnOS 桌面以 iframe 打开正常：`appcenter-cli status` 为 `running`，页面渲染出队列卡片与 `ipp://` / `ipps://` 地址；`install-local` 重装后依赖步骤打印「依赖已全部就绪 (18/18), 跳过 apt」，队列与 Bonjour 广播原地保留。
+
+已验证（Debian 12 / Ubuntu 22.04 侧真实执行）：`cupsd -t` 两文件零告警；8188 条真实驱动清单下 `explain` 对 HP 1020、HP P1102w、Brother HL-2270DW、Samsung ML-1660、Epson LQ-630K 全部命中正确 PPD，Canon LBP2900 与 Zebra ZD230 正确判为无驱动；经域套接字 `lpadmin` 建队列成功且 PPD 落到 `/etc/cups/ppd/`；生成的 avahi `.service` XML 合法、22 条 TXT 记录齐全、UUID 恒定；`--dry-run` 零落盘；fpk 结构 / checksum / 载荷 / `bash -n` 全项通过。
+
+已验证（应用内页面，Linux 桩环境）：`s2print ui-snapshot` 从桩 `lpstat`/`lpinfo`/`systemctl`/`ss` 生成 `ui.tsv`，CGI 渲染出 2 台队列 + 1 台待入列设备，`ipp://`/`ipps://` 地址、状态标签、排队数、页脚时间全部正确；无快照、CUPS 停机两种边界分别落到提示条与空态，无未替换占位符。
+
+未验证：`--uninstall`、TLS 开关、health 定时器在 systemd 环境下的真实运行路径；多队列/多打印机并行场景；fnOS 大版本升级后 `desktop_uidir` 入口是否被重写。
+
+## 发布方式
+
+`.fpk` 由 fnpack `--nosign` 生成，属本地侧载包，不上架签名分发。发版时把新产物放进 `dist/`、旧产物整组移入 `Previous_Versions/<版本>/`，`CHANGELOG.md` 追加一条。对外署名 hapsunnie。
+
+## 许可
+
+MIT，见 `LICENSE`。

@@ -1,0 +1,16 @@
+[Unit]
+Description=s2print 打印服务对齐 (CUPS + Bonjour)
+Documentation=file:/usr/local/s2print/README.md
+After=cups.service avahi-daemon.service network-online.target
+Wants=cups.service avahi-daemon.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/bin/sleep 4
+ExecStart=/usr/local/s2print/bin/s2print boot
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,1722 @@
+#!/bin/bash
+# =============================================================================
+#  s2print 1.1.1  自解压安装包
+#  用法: sudo ./s2print-1.1.1.run [--dry-run] [--offline-dir DIR]
+#        ./s2print-1.1.1.run --self-test     只校验包完整性, 不装
+#        sudo ./s2print-1.1.1.run --uninstall
+# =============================================================================
+set -u
+S2P_VER="1.1.1"
+TARGET="/usr/local/s2print"
+BODY_START="__PAYLOAD_BEGIN__"
+SELF="$0"
+
+say()  { printf '%s\n' "$*"; }
+fail() { printf '[x] %s\n' "$*" >&2; exit 1; }
+
+need_root() { [ "$(id -u)" = "0" ] || fail "需要 root: sudo $SELF $*"; }
+
+payload_stream() { sed "1,/^${BODY_START}\$/d" "$SELF"; }
+
+unpack() {
+  local dest="$1"
+  payload_stream | awk -v dest="$dest" '
+    function mkdirs(p,   a,n,i,q) {
+      n=split(p,a,"/"); q=""
+      for(i=1;i<n;i++){ q=q"/"a[i]; system("mkdir -p \"" q "\"") }
+    }
+    /^__FILE__ / { rel=$2; mode=$3; out=dest"/"rel; mkdirs(out); printf "" > out; next }
+    /^__S2P_EOF__$/ { close(out); out=""; next }
+    out!="" { print >> out }
+  '
+}
+
+verify() {
+  local dest="$1" bad=0 cnt=0 tag rel mode sha f got
+  while read -r tag rel mode sha; do
+    [ "$tag" = "__FILE__" ] || continue
+    cnt=$((cnt+1))
+    f="$dest/$rel"
+    if [ ! -f "$f" ]; then say "[x] 缺失 $rel"; bad=1; continue; fi
+    got=$(sha256sum "$f" | awk "{print \$1}")
+    if [ "$got" != "$sha" ]; then say "[x] 校验失败 $rel"; bad=1; fi
+  done < <(payload_stream)
+  [ "$cnt" -gt 0 ] || { say "[x] 载荷为空, 包已损坏"; return 1; }
+  [ "$bad" = "0" ] || return 1
+  while read -r tag rel mode sha; do
+    [ "$tag" = "__FILE__" ] || continue
+    chmod "$mode" "$dest/$rel"
+  done < <(payload_stream)
+  return 0
+}
+
+list_files() { payload_stream | awk '/^__FILE__ /{print "  "$2" ("$3")"}'; }
+
+case "${1:-}" in
+  --self-test)
+    tmp=$(mktemp -d /tmp/s2print-selftest.XXXXXX) || fail "mktemp 失败"
+    trap 'rm -rf "$tmp"' EXIT
+    unpack "$tmp" || fail "解包失败"
+    verify "$tmp" || fail "包完整性校验失败"
+    say "[ok] 自检通过: s2print $S2P_VER, $(payload_stream | awk '/^__FILE__ /{c++} END{print c+0}') 个文件全部匹配"
+    exit 0 ;;
+  --list)
+    list_files; exit 0 ;;
+  --version|-V)
+    say "s2print $S2P_VER"; exit 0 ;;
+  --help|-h)
+    sed -n '3,12p' "$SELF"; exit 0 ;;
+  --uninstall)
+    need_root "$@"
+    [ -x "$TARGET/bin/s2print" ] || fail "未检测到已安装的 s2print"
+    shift
+    exec "$TARGET/bin/s2print" uninstall "$@" ;;
+esac
+
+need_root "$@"
+
+say ""
+say "  s2print $S2P_VER  安装包"
+say "  ------------------------------------------"
+say "  目标目录: $TARGET"
+say ""
+
+# --dry-run: 解包到临时目录演练, 不触碰 $TARGET
+DRYSTAGE=""
+for a in "$@"; do [ "$a" = "--dry-run" ] && DRYSTAGE=1; done
+if [ -n "$DRYSTAGE" ]; then
+  STAGE=$(mktemp -d /tmp/s2print-dryrun.XXXXXX) || fail "mktemp 失败"
+  trap 'rm -rf "$STAGE"' EXIT
+  unpack "$STAGE" || fail "解包失败"
+  verify "$STAGE" || fail "包完整性校验失败"
+  say "  [ok] 解包完成, 文件校验全部通过 (演练目录 $STAGE, 不写入 $TARGET)"
+  say ""
+  "$STAGE/bin/s2print" __install "$@"; rc=$?
+  rm -rf "$STAGE"
+  exit $rc
+fi
+
+# 旧版本保留一份可回退的副本
+if [ -f "$TARGET/bin/s2print" ]; then
+  mkdir -p "$TARGET/.prev"
+  cp -a "$TARGET/bin/s2print" "$TARGET/.prev/s2print.prev" 2>/dev/null || true
+  say "  [i] 检测到旧版本, 已备份到 $TARGET/.prev/s2print.prev"
+fi
+
+mkdir -p "$TARGET" || fail "无法创建 $TARGET"
+unpack "$TARGET" || fail "解包失败"
+if ! verify "$TARGET"; then
+  if [ -f "$TARGET/.prev/s2print.prev" ]; then
+    cp -a "$TARGET/.prev/s2print.prev" "$TARGET/bin/s2print"
+    say "[!] 已回退到上一版"
+  fi
+  fail "文件校验失败, 安装中止"
+fi
+say "  [ok] 解包完成, 文件校验全部通过"
+say ""
+
+exec "$TARGET/bin/s2print" __install "$@"
+__PAYLOAD_BEGIN__
+__FILE__ bin/s2print 0755 ede8b7c7e7584466faebcb29d34ff67d66c3ff5457c3875999e0ad090a439228
+#!/bin/bash
+# shellcheck shell=bash
+# =============================================================================
+#  s2print 1.1.1
+#  把一台"不会上网"的 USB 打印机，变成 iOS/Android 可以直接打印的网络打印机
+#  组成: CUPS(IPP 服务端) + cups-filters(URF/PWG 转换) + avahi(Bonjour 广播)
+#  目标平台: fnOS(Debian 12 bookworm) / arm64
+#
+#  设计原则:
+#    1. 只动自己的东西: /usr/local/s2print /etc/s2print /etc/cups(先备份) /etc/avahi/services/s2print-*
+#    2. 所有系统改动均幂等, 失败可回滚, 不删除用户已有打印队列
+#    3. 不碰数据盘 /vol1 /vol2 ..., 全部落在系统分区与 /var
+# =============================================================================
+
+S2P_VER="1.1.1"
+S2P_HOME="/usr/local/s2print"
+S2P_ETC="/etc/s2print"
+S2P_CONF="$S2P_ETC/s2print.conf"
+S2P_STATE="/var/lib/s2print"
+S2P_LOGDIR="/var/log/s2print"
+S2P_BACKUP="$S2P_STATE/backup"
+S2P_AVAHI="/etc/avahi/services"
+S2P_PREFIX="s2print-"
+DRY=0
+ASSUME_YES=0
+OFFLINE_DIR=""
+
+# ---- 默认配置(可被 /etc/s2print/s2print.conf 覆盖) --------------------------
+S2P_QUEUE_PREFIX="S2"
+S2P_INCLUDE_NETWORK="no"       # yes: 顺带把局域网 IPP/9100 打印机也纳入
+S2P_ENABLE_IPPUSB="auto"       # auto|on|off  IPP-over-USB 直通(driverless)
+S2P_ENABLE_TLS="auto"          # auto|on|off  ipps:// 631 (Android 新版需要)
+S2P_MDNS_MODE="all"            # all|primary|off
+S2P_AUTO_PROVISION="yes"       # 插上即建队列
+S2P_RAW_POLICY="keep"          # keep|skip   找不到驱动时是否仍建 raw 队列
+S2P_URF="DM3"                  # AirPrint URF 能力声明, 保守值
+S2P_HEALTH_CANCEL_STUCK="no"   # yes: 巡检时自动清理卡死作业
+S2P_STUCK_MINUTES="10"
+S2P_ADVERTISE_ALL="no"         # yes: 连同非本系统创建的队列一起广播
+
+# ---- 颜色/日志 --------------------------------------------------------------
+if [ -t 1 ]; then
+  C_R=$'\033[31m'; C_G=$'\033[32m'; C_Y=$'\033[33m'; C_B=$'\033[36m'; C_N=$'\033[0m'
+else
+  C_R=""; C_G=""; C_Y=""; C_B=""; C_N=""
+fi
+
+_ts() { date '+%Y-%m-%d %H:%M:%S'; }
+log()  { printf '%s[ ok ]%s %s\n' "$C_G" "$C_N" "$*"; }
+info() { printf '%s[*]%s %s\n' "$C_B" "$C_N" "$*"; }
+warn() { printf '%s[!]%s %s\n' "$C_Y" "$C_N" "$*" >&2; }
+err()  { printf '%s[x]%s %s\n' "$C_R" "$C_N" "$*" >&2; }
+die()  { err "$*"; exit 1; }
+step() { printf '\n%s==>%s %s\n' "$C_B" "$C_N" "$*"; }
+
+run() {
+  if [ "$DRY" = "1" ]; then printf '   [dry-run] %s\n' "$*"; return 0; fi
+  "$@"
+}
+
+# ---- 环境 ------------------------------------------------------------------
+need_root() { [ "$(id -u)" = "0" ] || die "需要 root 权限: sudo $0 $*"; }
+
+load_conf() {
+  # shellcheck disable=SC1090
+  [ -f "$S2P_CONF" ] && . "$S2P_CONF"
+  export S2P_QUEUE_PREFIX S2P_INCLUDE_NETWORK S2P_ENABLE_IPPUSB S2P_ENABLE_TLS \
+         S2P_MDNS_MODE S2P_AUTO_PROVISION S2P_RAW_POLICY S2P_URF \
+         S2P_HEALTH_CANCEL_STUCK S2P_STUCK_MINUTES S2P_ADVERTISE_ALL
+}
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# =============================================================================
+#  基础工具
+# =============================================================================
+url_decode() { local s="$1"; printf '%b' "${s//%/\\x}"; }
+
+sanitize() {
+  local s="$1"
+  s=$(printf '%s' "$s" | tr -s ' ' '_')
+  s=$(printf '%s' "$s" | tr -cd 'A-Za-z0-9._-')
+  printf '%s' "${s:0:48}"
+}
+
+xml_escape() {
+  local s="$1"
+  s=${s//&/&amp;}; s=${s//</&lt;}; s=${s//>/&gt;}; s=${s//\"/&quot;}
+  printf '%s' "$s"
+}
+
+uuid_of() {
+  local h
+  h=$(printf '%s' "s2print:$1:$(cat /etc/machine-id 2>/dev/null || hostname)" | md5sum | cut -c1-32)
+  printf '%s-%s-%s-%s-%s' "${h:0:8}" "${h:8:4}" "${h:12:4}" "${h:16:4}" "${h:20:12}"
+}
+
+ppd_of() { printf '%s' "/etc/cups/ppd/$1.ppd"; }
+
+ppd_attr() { # ppd_attr <queue> <Attribute>  -> 去引号后的值, 读不到则返回 1
+  local q="$1" a="$2" f v
+  f=$(ppd_of "$q")
+  [ -f "$f" ] && [ -r "$f" ] || return 1
+  v=$(awk -v a="*$a:" 'index($0,a)==1 { sub(/^[^:]*:[ \t]*/,""); print; exit }' "$f" 2>/dev/null)
+  [ -n "$v" ] || return 1
+  v=${v%\"}; v=${v#\"}
+  printf '%s\n' "$v"
+}
+
+queue_list() {
+  local p b
+  for p in /etc/cups/ppd/*.ppd; do
+    [ -e "$p" ] || continue
+    b=${p##*/}; printf '%s\n' "${b%.ppd}"
+  done
+}
+
+our_queues() {
+  local q
+  for q in $(queue_list); do
+    case "$q" in "$S2P_QUEUE_PREFIX"-*) printf '%s\n' "$q";; esac
+  done
+}
+
+device_uri_of() { lpstat -v "$1" 2>/dev/null | awk -F': ' 'NR==1{print $2}'; }
+
+qset() { # qset <queue> <key> <value>
+  mkdir -p "$S2P_STATE/queues"
+  local f="$S2P_STATE/queues/$1.info"
+  touch "$f"
+  if grep -q "^$2=" "$f" 2>/dev/null; then
+    sed -i "s|^$2=.*|$2=$3|" "$f"
+  else
+    printf '%s=%s\n' "$2" "$3" >> "$f"
+  fi
+}
+
+qget() { # qget <queue> <key>
+  local f="$S2P_STATE/queues/$1.info"
+  [ -f "$f" ] || return 1
+  sed -n "s/^$2=//p" "$f" | head -1
+}
+
+qdrop() { rm -f "$S2P_STATE/queues/$1.info"; }
+
+# =============================================================================
+#  设备发现
+# =============================================================================
+usb_uris() {
+  lpinfo -v 2>/dev/null | awk '$1=="direct" && $2 ~ /^usb:\/\// {print $2}'
+}
+
+ippusb_uris() {
+  lpinfo --include-schemes ipp -v 2>/dev/null \
+    | awk '$1=="network" && $2 ~ /^ipps?:\/\/localhost:6/ {print $2}'
+}
+
+network_uris() {
+  lpinfo -v 2>/dev/null \
+    | awk '$1=="network" && ($2 ~ /^ipps?:\/\// || $2 ~ /^socket:\/\//) && $2 !~ /localhost/ {print $2}'
+}
+
+# usb://HP/LaserJet%201020?serial=xxx  ->  MFG / MDL
+uri_parts() { # uri_parts <uri> ; 设置 U_MFG U_MDL U_SER
+  local tail="${1#usb://}" enc ser=""
+  case "$tail" in *\?*) ser="${tail#*\?}"; enc="${tail%%\?*}";; *) enc="$tail";; esac
+  U_MFG=$(url_decode "${enc%%/*}")
+  U_MDL=$(url_decode "${enc#*/}")
+  U_SER="$ser"
+}
+
+# 从 sysfs 取完整 IEEE-1284 设备 ID(含 CMD 指令集), 取不到返回空
+ieee_id_of() { # ieee_id_of <mfg> <mdl>
+  local f id
+  for f in /sys/bus/usb/devices/*/ieee1284_id; do
+    [ -r "$f" ] || continue
+    id=$(tr -d '\n' < "$f" 2>/dev/null)
+    case "$id" in
+      *"MFG:$1"*|*"MFG:$2"*)
+        case "$id" in *"$2"*|*"$1"*) printf '%s' "$id"; return 0;; esac ;;
+    esac
+  done
+  return 1
+}
+
+# =============================================================================
+#  驱动选型
+# =============================================================================
+# pick_one <正则(小写)>  -> $1(模型名) 命中该正则的第一条
+pick_one() {
+  local re="$1"
+  [ -n "$re" ] || return 1
+  lpinfo -m 2>/dev/null | awk -v re="$re" 'tolower($1) ~ re {print $1; exit}'
+}
+
+# pick_multi "re1,re2,re3" 按序尝试
+pick_multi() {
+  local list="$1" re m
+  local IFS=','
+  for re in $list; do
+    m=$(pick_one "$re")
+    if [ -n "$m" ]; then printf '%s' "$m"; return 0; fi
+  done
+  return 1
+}
+
+# 压平型号串: 去空格标点转小写, 用于模糊比对
+squash() { printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -d ' /_.()[],-'; }
+
+# 生成型号匹配键: 全串优先, 再从尾部单词往前逐个试(P1102w / HL-2270DW series 这类)
+# 只保留有区分度的键: 与厂商名相同或过短的词一律丢弃, 否则会误命中别家 PPD
+model_keys() {
+  local mdl="$1" mfgs="$2" full w i
+  local -a toks
+  full=$(squash "$mdl")
+  [ -n "$full" ] && printf '%s\n' "$full"
+  read -ra toks <<< "$(printf '%s' "$mdl" | tr 'A-Z' 'a-z')"
+  for (( i=${#toks[@]}-1; i>=0; i-- )); do
+    w=$(squash "${toks[$i]}")
+    [ ${#w} -lt 4 ] && continue
+    [ "$w" = "$mfgs" ] && continue
+    case "$w" in series|printer|device|laser|inkjet|color|allinone|network) continue;; esac
+    case "$w" in *[0-9]*) ;; *) [ ${#w} -lt 6 ] && continue;; esac
+    [ "$w" = "$full" ] && continue
+    printf '%s\n' "$w"
+  done
+}
+
+# pick_one <正则(小写)> <模型清单文件>
+pick_one() {
+  local re="$1" f="${2:-/dev/null}"
+  [ -n "$re" ] || return 1
+  awk -v re="$re" 'tolower($1) ~ re {print $1; exit}' "$f" 2>/dev/null
+}
+
+# pick_multi "re1,re2" <模型清单文件>
+pick_multi() {
+  local list="$1" f="${2:-/dev/null}" re m
+  local IFS=','
+  for re in $list; do
+    m=$(pick_one "$re" "$f")
+    if [ -n "$m" ]; then printf '%s' "$m"; return 0; fi
+  done
+  return 1
+}
+
+# pick_model <mfg> <mdl> <模型清单文件> — 厂商与型号键同时命中才认
+pick_model() {
+  local mfg="$1" mdl="$2" f="${3:-/dev/null}" m k out
+  m=$(squash "$mfg")
+  while IFS= read -r k; do
+    [ -z "$k" ] && continue
+    out=$(awk -v m="$m" -v d="$k" '
+      function sq(s,  r,i,c){ r=""; for(i=1;i<=length(s);i++){ c=substr(s,i,1);
+        if (c ~ /[A-Za-z0-9]/) r=r c } return tolower(r) }
+      { L=sq($0)
+        if (index(L,d)==0) next
+        if (m!="" && index(L,m)==0) next
+        print $1; exit }' "$f" 2>/dev/null)
+    if [ -n "$out" ]; then printf '%s' "$out"; return 0; fi
+  done <<< "$(model_keys "$mdl" "$m")"
+  return 1
+}
+
+# 选型结果: SEL_MODEL(空=无驱动) SEL_NOTE(人类可读原因)
+select_driver() { # select_driver <mfg> <mdl> <ieee1284 id>
+  local mfg="$1" mdl="$2" id="$3"
+  local hay m cmd LPM
+  hay=$(printf '%s %s' "$mfg" "$mdl" | tr 'A-Z' 'a-z')
+  SEL_MODEL=""; SEL_NOTE=""
+  cmd=$(printf '%s' "$id" | tr 'A-Z' 'a-z')
+
+  LPM=$(mktemp "${TMPDIR:-/tmp}/s2p-models.XXXXXX") || LPM=""
+  [ -n "$LPM" ] && lpinfo -m 2>/dev/null > "$LPM"
+
+  # --- 1. 型号直配: 厂商+型号在同一条 PPD 描述里同时命中
+  m=$(pick_model "$mfg" "$mdl" "$LPM")
+  if [ -n "$m" ]; then SEL_MODEL="$m"; SEL_NOTE="型号直配"; rm -f "$LPM"; return 0; fi
+
+  # --- 2. 型号族规则表:  glob ~ lpinfo正则(逗号分隔, 按序尝试) ~ 说明
+  while IFS='~' read -r glob res label; do
+    [ -z "$glob" ] && continue
+    case "$glob" in \#*) continue;; esac
+    # shellcheck disable=SC2254
+    case "$hay" in
+      $glob)
+        if [ -z "$res" ]; then
+          # 空正则 = 明确"没有可用驱动", 直接给出结论, 不再往下猜
+          SEL_MODEL=""; SEL_NOTE="$label"; rm -f "$LPM"; return 0
+        fi
+        m=$(pick_multi "$res" "$LPM")
+        if [ -n "$m" ]; then SEL_MODEL="$m"; SEL_NOTE="$label"; rm -f "$LPM"; return 0; fi
+        ;;
+    esac
+  done <<'RULES'
+# ---- HP: 主机渲染机型必须走 foo2zjs, 通用 hpcups 打不出来 ----
+*hp*1020*~foo2zjs.*1020~HP LaserJet 1020 (主机渲染/foo2zjs)
+*hp*1018*~foo2zjs.*1018~HP LaserJet 1018 (主机渲染/foo2zjs)
+*hp*1005*~foo2zjs.*1005~HP LaserJet 1005 (主机渲染/foo2zjs)
+*hp*p1005*~foo2zjs.*p1005~HP LaserJet P1005 (主机渲染/foo2zjs)
+*hp*p1006*~foo2zjs.*p1006~HP LaserJet P1006 (主机渲染/foo2zjs)
+*hp*1505*~foo2zjs.*1505~HP LaserJet 1505 (主机渲染/foo2zjs)
+*hp*m1120*~foo2zjs.*m1120~HP LaserJet M1120 (主机渲染/foo2zjs)
+*hp*m1522*~foo2zjs.*m1522~HP LaserJet M1522 (主机渲染/foo2zjs)
+*hp*1022*~foo2zjs.*1022~HP LaserJet 1022 (主机渲染/foo2zjs)
+*hp*laserjet*~hp.*laserjet,hpcups,hpijs~HP LaserJet (HP 通用)
+*hp*officejet*~hp.*officejet,hpijs~HP OfficeJet
+*hp*deskjet*~hp.*deskjet,hpijs~HP DeskJet
+*hp*~hpcups,hpijs~HP (hpcups)
+# ---- 三星 / Xerox SPL ----
+*samsung*~splix.*,splix~Samsung (splix)
+*ml-*~splix.*ml-,splix~Samsung/Xerox (splix)
+*scx-*~splix.*scx~Samsung SCX (splix)
+*clx-*~splix.*clx~Samsung CLX (splix)
+*xerox*phaser*~splix.*phaser~Xerox Phaser (splix)
+# ---- Brother (brlaser 的 drv 名形如 brhl2270dw) ----
+*brother*~brlaser.*,brhl,brdcp,brmfc~Brother (brlaser)
+*hl-*~brhl~Brother HL (brlaser)
+*dcp-*~brdcp~Brother DCP (brlaser)
+*mfc-*~brmfc~Brother MFC (brlaser)
+# ---- Epson ----
+*epson*lq*~gutenprint.*lq,epson24,epson9~Epson LQ 针式 (ESC/P)
+*epson*~gutenprint.*epson,epson~Epson (gutenprint)
+# ---- Canon: CAPT/UFR 闭源, arm64 无驱动, 宁可不建也别乱配 ----
+*canon*lbp*~~Canon LBP(CAPT/UFR): 闭源驱动, arm64 无可用实现, 需换机型
+*canon*mf*~~Canon MF(CAPT/UFR): 闭源驱动, arm64 无可用实现, 需换机型
+*canon*~gutenprint.*canon~Canon (gutenprint)
+# ---- 标签机: 只有 ZPL/EPL 指令, 必须 raw ----
+*zebra*~~ZPL/EPL 标签机: raw 队列 + 客户端用 ZPL 驱动
+*godex*~~ZPL/EPL 标签机: raw 队列 + 客户端用 ZPL 驱动
+*tsc*~~TSPL 标签机: raw 队列 + 客户端用 TSPL 驱动
+# ---- 商用 PDL 家族 ----
+*kyocera*~generic.*postscript,generic.*(pcl.?6|pxl),generic.*pcl.?5~Kyocera (通用 PDL)
+*ricoh*~generic.*postscript,generic.*(pcl.?6|pxl)~Ricoh (通用 PDL)
+*konica*~generic.*postscript,generic.*(pcl.?6|pxl)~Konica (通用 PDL)
+*lexmark*~generic.*postscript,generic.*(pcl.?6|pxl)~Lexmark (通用 PDL)
+*oki*~generic.*postscript,generic.*(pcl.?6|pxl)~OKI (通用 PDL)
+*toshiba*~generic.*postscript,generic.*(pcl.?6|pxl)~Toshiba (通用 PDL)
+*sharp*~generic.*postscript,generic.*(pcl.?6|pxl)~Sharp (通用 PDL)
+*fuji*~generic.*postscript,generic.*(pcl.?6|pxl)~Fuji Xerox (通用 PDL)
+*pantum*~generic.*postscript,generic.*(pcl.?6|pxl)~奔图 (通用 PDL)
+*dell*~generic.*postscript,generic.*(pcl.?6|pxl),foo2zjs~Dell (通用 PDL)
+RULES
+
+  # --- 2. 按 IEEE-1284 的 CMD: 指令集兜底
+  case "$cmd" in
+    *postscript*)
+      m=$(pick_multi 'generic.*postscript,postscript' "$LPM")
+      [ -n "$m" ] && { SEL_MODEL="$m"; SEL_NOTE="POSTSCRIPT 指令集(通用 PS)"; rm -f "$LPM"; return 0; } ;;
+    *pclxl*|*pcl\ 6*|*pxl*)
+      m=$(pick_multi 'generic.*(pcl.?6|pxl),pxlmono,pxlcolor' "$LPM")
+      [ -n "$m" ] && { SEL_MODEL="$m"; SEL_NOTE="PCL-XL 指令集(通用 PCL6)"; rm -f "$LPM"; return 0; } ;;
+    *pcl5*|*pcl\ 5*)
+      m=$(pick_multi 'generic.*pcl.?5,pcl5c' "$LPM")
+      [ -n "$m" ] && { SEL_MODEL="$m"; SEL_NOTE="PCL5 指令集(通用 PCL5)"; rm -f "$LPM"; return 0; } ;;
+    *esc/p*|*escp*)
+      m=$(pick_multi 'generic.*(esc.?p|epson9)' "$LPM")
+      [ -n "$m" ] && { SEL_MODEL="$m"; SEL_NOTE="ESC/P 指令集(通用 ESC/P)"; rm -f "$LPM"; return 0; } ;;
+    *zpl*|*epl*)
+      SEL_MODEL=""; SEL_NOTE="ZPL/EPL 标签机: 需 raw 队列 + 客户端驱动"; rm -f "$LPM"; return 0 ;;
+    *esc/pos*|*escd*|*pos*)
+      SEL_MODEL=""; SEL_NOTE="ESC/POS 小票机: 需 raw 队列 + 客户端驱动"; rm -f "$LPM"; return 0 ;;
+  esac
+
+  # --- 3. 放弃: 不乱猜 gutenprint 随机条目(会打出乱码)
+  SEL_NOTE="无匹配驱动"
+  rm -f "$LPM"
+  return 1
+}
+
+# =============================================================================
+#  队列创建
+# =============================================================================
+unique_name() {
+  local base="$1" n=1 name="$base"
+  while lpstat -p "$name" >/dev/null 2>&1; do
+    n=$((n+1)); name="${base:0:44}-$n"
+  done
+  printf '%s' "$name"
+}
+
+add_queue() { # add_queue <name> <uri> <model|raw> <描述>
+  local name="$1" uri="$2" model="$3" desc="$4"
+  if lpstat -p "$name" >/dev/null 2>&1; then
+    run lpadmin -p "$name" -v "$uri" -E
+    return 0
+  fi
+  if [ "$model" = "raw" ]; then
+    run lpadmin -p "$name" -E -v "$uri" -m raw -D "$desc" -o printer-is-shared=true \
+                -o printer-error-policy=retry-job
+  else
+    run lpadmin -p "$name" -E -v "$uri" -m "$model" -D "$desc" -o printer-is-shared=true \
+                -o printer-error-policy=retry-job
+  fi
+  run cupsenable "$name"
+  run cupsaccept "$name"
+}
+
+provision_usb() { # provision_usb <uri>
+  local uri="$1" mfg mdl id model note base name desc
+  uri_parts "$uri"
+  base="$S2P_QUEUE_PREFIX-$(sanitize "$U_MFG")-$(sanitize "$U_MDL")"
+  case "$base" in "$S2P_QUEUE_PREFIX--"|"$S2P_QUEUE_PREFIX-") base="$S2P_QUEUE_PREFIX-USB";; esac
+
+  # 已有队列指向同一设备 -> 只做健康对齐
+  local q
+  for q in $(our_queues); do
+    [ "$(device_uri_of "$q")" = "$uri" ] && { qset "$q" uri "$uri"; return 0; }
+  done
+
+  id=$(ieee_id_of "$U_MFG" "$U_MDL" 2>/dev/null || true)
+  select_driver "$U_MFG" "$U_MDL" "$id" || true
+  model="$SEL_MODEL"; note="$SEL_NOTE"
+
+  if [ -z "$model" ]; then
+    if [ "$S2P_RAW_POLICY" = "skip" ]; then
+      warn "跳过 $U_MFG $U_MDL: $note"
+      return 0
+    fi
+    model="raw"
+    warn "$U_MFG $U_MDL: $note -> 先建 raw 队列, 需手动指定驱动 (s2print add --uri '$uri' --model <型号>)"
+  fi
+
+  name=$(unique_name "$base")
+  desc="$U_MFG $U_MDL"
+  add_queue "$name" "$uri" "$model" "$desc"
+  if [ "$DRY" = "1" ]; then return 0; fi
+  if lpstat -p "$name" >/dev/null 2>&1; then
+    qset "$name" uri "$uri"
+    qset "$name" mfg "$U_MFG"
+    qset "$name" mdl "$U_MDL"
+    qset "$name" driver "$model"
+    qset "$name" note "$note"
+    qset "$name" created "$(date '+%F %T')"
+    log "队列已创建: $name  <-  $desc  [$note]"
+  else
+    err "队列创建失败: $name ($uri)"
+  fi
+}
+
+provision_ippusb() {
+  [ "$S2P_ENABLE_IPPUSB" = "off" ] && return 0
+  local u n=0 q
+  for u in $(ippusb_uris); do
+    n=$((n+1))
+    for q in $(our_queues); do
+      [ "$(device_uri_of "$q")" = "$u" ] && continue 2
+    done
+    q="$(unique_name "$S2P_QUEUE_PREFIX-IPPUSB-$(printf '%02d' "$n")")"
+    if run lpadmin -p "$q" -E -v "$u" -m everywhere -o printer-is-shared=true \
+         -o printer-error-policy=retry-job; then
+      run cupsenable "$q"; run cupsaccept "$q"
+      [ "$DRY" = "1" ] || {
+        qset "$q" uri "$u"; qset "$q" driver "everywhere(driverless)"; qset "$q" note "IPP-over-USB 直通"
+        log "队列已创建: $q  <-  $u  [driverless]"
+      }
+    else
+      warn "IPP-over-USB 队列创建失败: $u"
+    fi
+  done
+}
+
+provision_network() {
+  [ "$S2P_INCLUDE_NETWORK" = "yes" ] || return 0
+  local u n=0 q model
+  for u in $(network_uris); do
+    n=$((n+1))
+    for q in $(our_queues); do
+      [ "$(device_uri_of "$q")" = "$u" ] && continue 2
+    done
+    q="$(unique_name "$S2P_QUEUE_PREFIX-NET-$(printf '%02d' "$n")")"
+    case "$u" in
+      ipps://*|ipp://*) model="everywhere" ;;
+      *) model=$(pick_multi 'generic.*postscript') || model="raw" ;;
+    esac
+    if run lpadmin -p "$q" -E -v "$u" -m "$model" -o printer-is-shared=true \
+         -o printer-error-policy=retry-job; then
+      run cupsenable "$q"; run cupsaccept "$q"
+      [ "$DRY" = "1" ] || { qset "$q" uri "$u"; qset "$q" driver "$model"; qset "$q" note "网络打印机"; }
+      log "队列已创建: $q  <-  $u"
+    fi
+  done
+}
+
+provision_all() {
+  [ "$S2P_AUTO_PROVISION" = "yes" ] || { info "自动建队列已关闭 (S2P_AUTO_PROVISION=no)"; return 0; }
+  local u n=0
+  for u in $(usb_uris); do
+    n=$((n+1)); provision_usb "$u"
+  done
+  provision_ippusb
+  provision_network
+  [ "$n" = "0" ] && info "未发现 USB 打印机(插上后自动重扫, 或执行 s2print rescan)"
+  return 0
+}
+
+# =============================================================================
+#  Bonjour / mDNS 广播
+# =============================================================================
+tls_enabled() { grep -q '^# >>> s2print-tls' /etc/cups/cups-files.conf 2>/dev/null; }
+
+advert_queue_list() {
+  if [ "$S2P_ADVERTISE_ALL" = "yes" ]; then queue_list; else our_queues; fi
+}
+
+pretty_name() { # 人可读机型名: PPD NickName/ModelName 去掉驱动后缀, 退化时从队列名还原
+  local q="$1" t
+  t=$(ppd_attr "$q" NickName) || t=$(ppd_attr "$q" ModelName) || t=""
+  if [ -n "$t" ]; then
+    t=${t%% \(recommended\)*}
+    t=${t%%,*}
+    t=${t%% Foomatic*}
+    t=${t%% using *}
+    t=$(printf '%s' "$t" | sed 's/[[:space:]]*$//')
+  fi
+  if [ -z "$t" ]; then
+    t=$q
+    [ -n "$S2P_PREFIX" ] && t=${t#"$S2P_PREFIX"}
+    t=${t//_/ }
+    t=$(printf '%s' "$t" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+  fi
+  [ -n "$t" ] || t=$q
+  printf '%s' "${t:0:64}"
+}
+
+emit_service() { # emit_service <queue>
+  local q="$1"
+  local ty color duplex uuid f addr ptype
+  ty=$(pretty_name "$q")
+  color="F"; [ "$(ppd_attr "$q" ColorDevice 2>/dev/null)" = "True" ] && color="T"
+  duplex="F"; ppd_attr "$q" Duplex >/dev/null 2>&1 && duplex="T"
+  uuid=$(uuid_of "$q")
+  f="$S2P_AVAHI/${S2P_PREFIX}${q}.service"
+
+  {
+    printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>'
+    printf '%s\n' '<!DOCTYPE service-group SYSTEM "avahi-service.dtd">'
+    printf '%s\n' '<!-- generated by s2print, do not edit -->'
+    printf '%s\n' '<service-group>'
+    printf '  <name replace-wildcards="yes">%%h - %s</name>\n' "$(xml_escape "$ty")"
+    emit_service_block "$q" "$ty" "$color" "$duplex" "$uuid" "_ipp._tcp" "true"
+    if tls_enabled; then
+      emit_service_block "$q" "$ty" "$color" "$duplex" "$uuid" "_ipps._tcp" "false"
+    fi
+    printf '%s\n' '</service-group>'
+  } > "$f"
+}
+
+emit_service_block() { # q ty color duplex uuid type universal
+  local q="$1" ty="$2" color="$3" duplex="$4" uuid="$5" type="$6" uni="$7"
+  printf '  <service>\n'
+  printf '    <type>%s</type>\n' "$type"
+  [ "$uni" = "true" ] && printf '    <subtype>_universal._sub._ipp._tcp</subtype>\n'
+  printf '    <port>631</port>\n'
+  printf '    <txt-record>txtvers=1</txt-record>\n'
+  printf '    <txt-record>qtotal=1</txt-record>\n'
+  printf '    <txt-record>rp=printers/%s</txt-record>\n' "$q"
+  printf '    <txt-record>ty=%s</txt-record>\n' "$(xml_escape "$ty")"
+  printf '    <txt-record>product=(%s)</txt-record>\n' "$(xml_escape "$ty")"
+  printf '    <txt-record>note=%s</txt-record>\n' "$(xml_escape "${q} @ s2print ${S2P_VER}")"
+  printf '    <txt-record>adminurl=http://%%h:631/printers/%s</txt-record>\n' "$q"
+  printf '    <txt-record>priority=0</txt-record>\n'
+  printf '    <txt-record>printer-state=3</txt-record>\n'
+  printf '    <txt-record>pdl=application/pdf,application/postscript,image/jpeg,image/png,image/urf,image/pwg-raster</txt-record>\n'
+  printf '    <txt-record>URF=%s</txt-record>\n' "$S2P_URF"
+  printf '    <txt-record>kind=document,envelope,photo</txt-record>\n'
+  printf '    <txt-record>Color=%s</txt-record>\n' "$color"
+  printf '    <txt-record>Duplex=%s</txt-record>\n' "$duplex"
+  printf '    <txt-record>Copies=T</txt-record>\n'
+  printf '    <txt-record>Collate=T</txt-record>\n'
+  printf '    <txt-record>Fax=F</txt-record>\n'
+  printf '    <txt-record>Scan=F</txt-record>\n'
+  printf '    <txt-record>PaperMax=legal-A4</txt-record>\n'
+  printf '    <txt-record>mopria-certified=1.3</txt-record>\n'
+  printf '    <txt-record>UUID=%s</txt-record>\n' "$uuid"
+  printf '    <txt-record>TLS=1.2</txt-record>\n'
+  printf '  </service>\n'
+}
+
+render_mdns() {
+  mkdir -p "$S2P_AVAHI"
+  rm -f "$S2P_AVAHI/${S2P_PREFIX}"*.service
+  if [ "$S2P_MDNS_MODE" = "off" ]; then
+    info "mDNS 广播已关闭"
+    run systemctl try-reload-or-restart avahi-daemon 2>/dev/null || true
+    return 0
+  fi
+  local q cnt=0
+  for q in $(advert_queue_list); do
+    [ "$S2P_MDNS_MODE" = "primary" ] && [ "$cnt" -gt 0 ] && break
+    emit_service "$q"
+    cnt=$((cnt+1))
+  done
+  if [ "$DRY" = "1" ]; then return 0; fi
+  systemctl is-active --quiet avahi-daemon || run systemctl start avahi-daemon
+  run systemctl try-reload-or-restart avahi-daemon
+  sleep 1
+  verify_mdns
+}
+
+verify_mdns() {
+  have avahi-browse || { warn "缺少 avahi-browse, 跳过广播自检"; return 0; }
+  local q ok=0
+  for q in $(advert_queue_list); do
+    if avahi-browse -rt _ipp._tcp 2>/dev/null | grep -q "rp=printers/$q"; then
+      ok=$((ok+1))
+    else
+      err "广播自检失败: $q 未在 _ipp._tcp 中出现"
+    fi
+  done
+  [ "$ok" -gt 0 ] && log "Bonjour 广播正常 ($ok 个队列)"
+  return 0
+}
+
+# =============================================================================
+#  安装
+# =============================================================================
+preflight() {
+  local arch avail
+  arch=$(uname -m)
+  info "平台: $(uname -sr) / $arch"
+  [ -r /etc/os-release ] && info "系统: $(. /etc/os-release; echo "$PRETTY_NAME")"
+  case "$arch" in
+    aarch64|arm64) ;;
+    *) warn "非 arm64 架构($arch), 继续但不受支持";;
+  esac
+  if [ -r /proc/device-tree/model ]; then info "板型: $(tr -d '\0' < /proc/device-tree/model)"; fi
+
+  avail=$(df -Pk / | awk 'NR==2{print $4}')
+  info "根分区可用: $((avail/1024)) MB"
+  if [ "${avail:-0}" -lt 409600 ]; then
+    die "根分区可用空间不足 400MB (当前 $((avail/1024))MB), 请先清理"
+  fi
+
+  if have ss && ss -lntp 2>/dev/null | grep -q ':631 '; then
+    if ! systemctl is-active --quiet cups; then
+      warn "631 端口已被非 cupsd 进程占用:"; ss -lntp 2>/dev/null | grep ':631 ' >&2
+    fi
+  fi
+}
+
+install_packages() {
+  local core="cups cups-daemon cups-client cups-bsd cups-filters cups-filters-core-drivers ghostscript avahi-daemon avahi-utils"
+  local extra="ipp-usb printer-driver-gutenprint printer-driver-foo2zjs printer-driver-brlaser printer-driver-splix foomatic-db-compressed-ppds foomatic-db-engine usbutils curl"
+  local p missing="" total=0
+
+  if [ -n "$OFFLINE_DIR" ]; then
+    info "离线安装: $OFFLINE_DIR"
+    run dpkg -i "$OFFLINE_DIR"/*.deb || run apt-get -f install -y
+    return 0
+  fi
+
+  have apt-get || die "没有 apt-get, 请用 --offline-dir <deb目录> 离线安装"
+
+  # 已装的包不再交给 apt: 每调一次 apt 都要重建一次依赖树, 逐个调用会白等好几分钟
+  for p in $core $extra; do
+    total=$((total+1))
+    if ! dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q '^install ok installed$'; then
+      missing="$missing $p"
+    fi
+  done
+  missing=${missing# }
+
+  if [ -z "$missing" ]; then
+    info "依赖已全部就绪 ($total/$total), 跳过 apt"
+    return 0
+  fi
+
+  info "依赖 $total 个, 待安装 $(echo $missing | wc -w) 个: $missing"
+  apt_install_missing() {
+    # shellcheck disable=SC2086
+    run env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      -o DPkg::Lock::Timeout=120 -o Acquire::Retries=1 -o Acquire::http::Timeout=20 $missing
+  }
+  if ! apt_install_missing; then
+    warn "一次装齐失败, 刷新索引后重试一次"
+    run apt-get update -qq || warn "apt-get update 失败, 使用现有索引继续"
+    apt_install_missing || warn "仍有依赖未装上, 后续步骤可能缺工具"
+  fi
+
+  [ "$DRY" = "1" ] && return 0
+  local miss=""
+  for p in cupsd lpadmin lpstat lpinfo; do have "$p" || miss="$miss $p"; done
+  [ -n "$miss" ] && die "关键组件缺失:$miss (CUPS 未安装成功)"
+  return 0
+}
+
+backup_cups() {
+  local ts d
+  if [ "$DRY" = "1" ]; then
+    info "备份 /etc/cups/{cupsd,cups-files}.conf 到 $S2P_BACKUP/<时间戳>"
+    return 0
+  fi
+  ts=$(date '+%Y%m%d-%H%M%S')
+  d="$S2P_BACKUP/$ts"
+  if [ -f "$S2P_STATE/conf-backup-path" ]; then
+    info "已存在备份: $(cat "$S2P_STATE/conf-backup-path"), 保留首次备份"
+    return 0
+  fi
+  mkdir -p "$d"
+  cp -a /etc/cups/cupsd.conf /etc/cups/cups-files.conf "$d/" 2>/dev/null
+  printf '%s' "$d" > "$S2P_STATE/conf-backup-path"
+  log "原 CUPS 配置已备份到 $d"
+}
+
+write_cups_conf() {
+  run install -m 0644 "$S2P_HOME/etc/cupsd.conf" /etc/cups/cupsd.conf
+  run install -m 0640 "$S2P_HOME/etc/cups-files.conf" /etc/cups/cups-files.conf
+  run chown root:lp /etc/cups/cups-files.conf 2>/dev/null || true
+  # 保存一份"出厂态"供 restore-conf 用
+  run install -m 0644 "$S2P_HOME/etc/cupsd.conf" "$S2P_HOME/etc/cupsd.conf.factory"
+}
+
+start_cups() {
+  run systemctl enable cups
+  run systemctl restart cups
+  [ "$DRY" = "1" ] && return 0
+  local i
+  for i in $(seq 1 40); do
+    if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:631/"; then
+      log "cupsd 已在 631 端口响应"
+      return 0
+    fi
+    sleep 0.5
+  done
+  err "cupsd 未能在 631 端口响应, 最近日志:"
+  tail -n 30 /var/log/cups/error_log 2>/dev/null >&2
+  return 1
+}
+
+install_units() {
+  local f b
+  for f in "$S2P_HOME"/systemd/*.service "$S2P_HOME"/systemd/*.timer; do
+    [ -e "$f" ] || continue
+    b=${f##*/}
+    run install -m 0644 "$f" "/etc/systemd/system/$b"
+  done
+  run install -m 0644 "$S2P_HOME/udev/99-s2print.rules" /etc/udev/rules.d/99-s2print.rules
+  run systemctl daemon-reload
+  run udevadm control --reload-rules 2>/dev/null || true
+  run systemctl enable s2print.service
+  run systemctl enable s2print-health.timer
+  run systemctl start s2print-health.timer
+  log "systemd 单元与 udev 规则已就位"
+}
+
+setup_tls() {
+  [ "$S2P_ENABLE_TLS" = "off" ] && { info "TLS 已关闭(仅 _ipp._tcp)"; return 0; }
+  have openssl || { warn "缺少 openssl, 跳过 TLS"; return 0; }
+  local d="$S2P_ETC/tls"
+  if [ "$DRY" = "1" ]; then
+    info "生成自签证书 $d/server.crt (CN=$(hostname).local, RSA 2048, 3650 天)"
+    return 0
+  fi
+  mkdir -p "$d"
+  if [ ! -f "$d/server.crt" ]; then
+    run openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+      -keyout "$d/server.key" -out "$d/server.crt" \
+      -subj "/CN=$(hostname).local/O=s2print" >/dev/null 2>&1
+    run chmod 0600 "$d/server.key"
+    log "已生成自签证书 CN=$(hostname).local"
+  fi
+  [ "$DRY" = "1" ] && return 0
+
+  if ! grep -q '^# >>> s2print-tls' /etc/cups/cups-files.conf; then
+    cat >> /etc/cups/cups-files.conf <<EOF
+
+# >>> s2print-tls
+ServerCertificate $d/server.crt
+ServerKey $d/server.key
+# <<< s2print-tls
+EOF
+    if systemctl restart cups && sleep 1 && \
+       curl -sk -o /dev/null --max-time 3 "https://127.0.0.1:631/"; then
+      log "ipps:// 已启用 (443? 否, 631 同端口)"
+    else
+      warn "TLS 启用失败, 自动回退为纯 IPP"
+      tls_disable
+      systemctl restart cups
+    fi
+  fi
+}
+
+tls_disable() {
+  [ -f /etc/cups/cups-files.conf ] || return 0
+  awk '
+    /^# >>> s2print-tls/ {skip=1; next}
+    /^# <<< s2print-tls/ {skip=0; next}
+    skip!=1 {print}
+  ' /etc/cups/cups-files.conf > /etc/cups/cups-files.conf.new && \
+    mv /etc/cups/cups-files.conf.new /etc/cups/cups-files.conf
+}
+
+setup_firewall() {
+  [ "$DRY" = "1" ] && return 0
+  if have ufw && ufw status 2>/dev/null | grep -qi active; then
+    run ufw allow 631/tcp >/dev/null && log "ufw: 已放行 631/tcp"
+    run ufw allow 5353/udp >/dev/null && log "ufw: 已放行 5353/udp"
+  fi
+  if have firewall-cmd && systemctl is-active --quiet firewalld 2>/dev/null; then
+    run firewall-cmd --permanent --add-port=631/tcp >/dev/null && \
+    run firewall-cmd --permanent --add-port=5353/udp >/dev/null && \
+    run firewall-cmd --reload >/dev/null && log "firewalld: 已放行 631/tcp 5353/udp"
+  fi
+}
+
+check_urf_support() {
+  [ "$DRY" = "1" ] && return 0
+  if have lpinfo && lpinfo -m 2>/dev/null | grep -q urftopdf; then return 0; fi
+  if [ -x /usr/lib/cups/filter/urftopdf ] || [ -x /usr/lib/cups/filter/rastertopdf ]; then
+    return 0
+  fi
+  warn "未检测到 urftopdf 滤镜: iOS 送来的 URF 可能无法转换, 建议 apt install cups-filters"
+}
+
+cmd_install() {
+  need_root
+  load_conf
+  echo
+  echo "  s2print $S2P_VER  —  USB 打印机 -> 手机可打印的网络打印机"
+  echo "  ------------------------------------------------------------"
+  step "1/8 环境预检"
+  preflight
+
+  step "2/8 安装依赖 (CUPS / cups-filters / avahi)"
+  install_packages
+
+  step "3/8 备份原 CUPS 配置"
+  run mkdir -p "$S2P_ETC"
+  if [ ! -f "$S2P_CONF" ]; then
+    run install -m 0644 "$S2P_HOME/etc/s2print.conf" "$S2P_CONF"
+    log "已写入 $S2P_CONF"
+  else
+    info "保留已有配置 $S2P_CONF"
+  fi
+  backup_cups
+
+  step "4/8 写入 CUPS 配置并启动"
+  write_cups_conf
+  start_cups || die "CUPS 启动失败, 未做任何后续改动"
+
+  step "5/8 安装 systemd 单元与 udev 规则"
+  install_units
+
+  step "6/8 发现打印机并创建队列"
+  provision_all
+
+  step "7/8 发布 Bonjour 广播 (AirPrint / Mopria)"
+  setup_tls
+  render_mdns
+  check_urf_support
+
+  step "8/8 防火墙与自检"
+  setup_firewall
+
+  run mkdir -p "$S2P_LOGDIR"
+  mark_done
+  ui_snapshot >/dev/null 2>&1 || true
+  echo
+  print_summary
+}
+
+mark_done() {
+  [ "$DRY" = "1" ] && return 0
+  printf 'version=%s\ninstalled=%s\n' "$S2P_VER" "$(date '+%F %T')" > "$S2P_STATE/installed"
+}
+
+print_summary() {
+  local ip q
+  ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}' | head -1)
+  echo "  ------------------------------------------------------------"
+  echo "  服务地址: ipp://${ip:-<本机IP>}:631/printers/<队列>"
+  echo "  管理界面: http://${ip:-<本机IP>}:631/   (root 登录)"
+  echo
+  if [ -n "$(our_queues)" ]; then
+    echo "  已就绪的队列:"
+    for q in $(our_queues); do
+      printf '    %-28s %-22s %s\n' "$q" "$(qget "$q" driver 2>/dev/null)" "$(qget "$q" mdl 2>/dev/null)"
+    done
+  else
+    echo "  暂无队列。插上打印机后执行:  s2print rescan"
+  fi
+  echo
+  echo "  手机端: iPhone 在打印面板直接出现; Android 装 Mopria/系统打印服务"
+  echo "  自检:   s2print doctor"
+  echo
+}
+
+# =============================================================================
+#  卸载 / 恢复
+# =============================================================================
+cmd_uninstall() {
+  need_root; load_conf
+  local purge=0
+  [ "$1" = "--purge" ] && purge=1
+  step "停止并移除 s2print 单元"
+  run systemctl disable --now s2print-health.timer 2>/dev/null
+  run systemctl disable --now s2print.service 2>/dev/null
+  run systemctl stop s2print-rescan.service 2>/dev/null
+  run rm -f /etc/systemd/system/s2print.service /etc/systemd/system/s2print-health.service \
+           /etc/systemd/system/s2print-health.timer /etc/systemd/system/s2print-rescan.service
+  run systemctl daemon-reload
+
+  step "移除 udev 规则"
+  run rm -f /etc/udev/rules.d/99-s2print.rules
+  run udevadm control --reload-rules 2>/dev/null || true
+
+  step "移除 Bonjour 广播"
+  run rm -f "$S2P_AVAHI/${S2P_PREFIX}"*.service
+  run systemctl try-reload-or-restart avahi-daemon 2>/dev/null || true
+
+  step "删除本系统创建的打印队列"
+  local q
+  for q in $(our_queues); do
+    run lpadmin -x "$q" 2>/dev/null && info "已删除队列 $q"
+  done
+
+  step "恢复 CUPS 配置"
+  cmd_restore_conf
+
+  step "清理程序文件"
+  run rm -rf "$S2P_HOME" "$S2P_STATE" "$S2P_LOGDIR"
+  run rm -rf "$S2P_ETC"
+
+  if [ "$purge" = "1" ]; then
+    step "删除 CUPS 软件包"
+    run env DEBIAN_FRONTEND=noninteractive apt-get remove -y --purge cups cups-daemon cups-client cups-bsd cups-filters
+  fi
+  log "卸载完成"
+}
+
+cmd_restore_conf() {
+  need_root
+  local d
+  d=$(cat "$S2P_STATE/conf-backup-path" 2>/dev/null)
+  if [ -n "$d" ] && [ -d "$d" ] && [ -f "$d/cupsd.conf" ]; then
+    run install -m 0644 "$d/cupsd.conf" /etc/cups/cupsd.conf
+    run install -m 0640 "$d/cups-files.conf" /etc/cups/cups-files.conf
+    run systemctl restart cups 2>/dev/null
+    log "已恢复原 CUPS 配置 ($d)"
+  elif [ -f "$S2P_HOME/etc/cupsd.conf.factory" ]; then
+    run install -m 0644 "$S2P_HOME/etc/cupsd.conf.factory" /etc/cups/cupsd.conf
+    run systemctl restart cups 2>/dev/null
+    log "已恢复为 s2print 出厂配置"
+  else
+    warn "没有可用备份, 未改动 /etc/cups"
+  fi
+}
+
+# =============================================================================
+#  运维子命令
+# =============================================================================
+cmd_rescan() {
+  need_root; load_conf
+  local before after
+  before=$(our_queues | wc -l)
+  provision_all
+  after=$(our_queues | wc -l)
+  [ "$before" != "$after" ] && render_mdns
+  # 设备消失的队列: 保留但标记, 避免用户配置丢失
+  local q uri
+  for q in $(our_queues); do
+    uri=$(device_uri_of "$q")
+    case "$uri" in
+      usb://*)
+        if ! lpinfo -v 2>/dev/null | grep -qxF "direct $uri"; then
+          info "设备离线: $q (队列保留, 插回即恢复)"
+        fi ;;
+    esac
+  done
+  ui_snapshot >/dev/null 2>&1 || true
+  return 0
+}
+
+cmd_boot() {
+  need_root; load_conf
+  systemctl is-active --quiet cups || systemctl start cups
+  systemctl is-active --quiet avahi-daemon || systemctl start avahi-daemon
+  cmd_rescan >/dev/null 2>&1
+  render_mdns >/dev/null 2>&1
+  return 0
+}
+
+cmd_health() {
+  need_root; load_conf
+  local q uri avail
+  systemctl is-active --quiet cups || { warn "cupsd 掉线, 拉起"; systemctl restart cups; sleep 2; }
+  systemctl is-active --quiet avahi-daemon || { warn "avahi 掉线, 拉起"; systemctl restart avahi-daemon; }
+
+  for q in $(our_queues); do
+    if lpstat -p "$q" 2>/dev/null | grep -qi 'disabled'; then
+      cupsenable "$q" && cupsaccept "$q" && log "队列重新启用: $q"
+    fi
+    uri=$(device_uri_of "$q")
+    case "$uri" in
+      usb://*)
+        lpinfo -v 2>/dev/null | grep -qxF "direct $uri" || continue ;;
+    esac
+    if [ "$S2P_HEALTH_CANCEL_STUCK" = "yes" ]; then
+      local n=0 job _u _s rest t
+      while read -r job _u _s rest; do
+        [ -n "$job" ] || continue
+        t=$(date -d "$rest" +%s 2>/dev/null) || continue
+        [ $(( $(date +%s) - t )) -gt $(( S2P_STUCK_MINUTES * 60 )) ] && n=$((n+1))
+      done < <(lpstat -o "$q" 2>/dev/null)
+      if [ "$n" -gt 0 ]; then warn "清理 $q 卡死作业 $n 个"; cancel -a "$q"; fi
+    fi
+  done
+
+  avail=$(df -Pk /var | awk 'NR==2{print $4}')
+  if [ "${avail:-999999}" -lt 51200 ]; then
+    warn "spool 空间 <50MB, 清理历史作业"
+    cancel -a 2>/dev/null
+    find /var/spool/cups -maxdepth 1 -name 'd0*' -mtime +3 -delete 2>/dev/null
+  fi
+  ui_snapshot >/dev/null 2>&1 || true
+  return 0
+}
+
+cmd_status() {
+  load_conf
+  local q drv note jobs uri state
+  printf '%-30s %-26s %-8s %s\n' "队列" "驱动" "作业" "设备"
+  printf '%-30s %-26s %-8s %s\n' "------------------------------" "--------------------------" "--------" "----"
+  for q in $(queue_list); do
+    drv=$(qget "$q" driver 2>/dev/null); [ -z "$drv" ] && drv="-"
+    jobs=$(lpstat -o "$q" 2>/dev/null | wc -l)
+    uri=$(device_uri_of "$q")
+    state=""
+    lpstat -p "$q" 2>/dev/null | grep -qi 'disabled' && state="[已停用]"
+    printf '%-30s %-26s %-8s %s %s\n' "$q" "${drv:0:26}" "$jobs" "$uri" "$state"
+  done
+  echo
+  if [ -f "$S2P_STATE/installed" ]; then
+    echo "版本: $(sed -n 's/^version=//p' "$S2P_STATE/installed")   安装时间: $(sed -n 's/^installed=//p' "$S2P_STATE/installed")"
+  fi
+  echo "cupsd : $(systemctl is-active cups 2>/dev/null)"
+  echo "avahi : $(systemctl is-active avahi-daemon 2>/dev/null)"
+  echo "广播  : $([ -n "$(ls "$S2P_AVAHI"/${S2P_PREFIX}*.service 2>/dev/null)" ] && echo "$(ls "$S2P_AVAHI"/${S2P_PREFIX}*.service 2>/dev/null | wc -l) 个服务" || echo 无)"
+}
+
+cmd_doctor() {
+  load_conf
+  echo "==== s2print doctor ===="
+  echo "版本        : $S2P_VER"
+  echo "内核/架构   : $(uname -sr) / $(uname -m)"
+  [ -r /etc/os-release ] && echo "系统        : $(. /etc/os-release; echo "$PRETTY_NAME")"
+  echo "cupsd       : $(systemctl is-active cups 2>/dev/null)   $(cupsd -v 2>/dev/null | head -1)"
+  echo "avahi       : $(systemctl is-active avahi-daemon 2>/dev/null)"
+  echo "631 监听    : $( (ss -lntp 2>/dev/null || netstat -lntp 2>/dev/null) | grep -c ':631 ')"
+  echo "5353 监听   : $( (ss -lntup 2>/dev/null || netstat -lntup 2>/dev/null) | grep -c ':5353 ')"
+  echo "urftopdf    : $([ -x /usr/lib/cups/filter/urftopdf ] && echo 有 || echo 缺失)"
+  echo "根分区可用  : $(( $(df -Pk / | awk 'NR==2{print $4}') / 1024 )) MB"
+  echo
+  echo "---- 发现的设备 ----"
+  lpinfo -v 2>/dev/null | awk '$1=="direct"||$1=="network"{print "  "$0}'
+  echo
+  echo "---- 选型推演 ----"
+  local u
+  for u in $(usb_uris); do
+    uri_parts "$u"
+    local id m n
+    id=$(ieee_id_of "$U_MFG" "$U_MDL" 2>/dev/null || true)
+    select_driver "$U_MFG" "$U_MDL" "$id" || true
+    echo "  $U_MFG / $U_MDL"
+    echo "    设备ID : ${id:-未取到}"
+    echo "    驱动   : ${SEL_MODEL:-<无>}  (${SEL_NOTE})"
+  done
+  echo
+  echo "---- 队列 ----"
+  local q
+  for q in $(queue_list); do
+    echo "  $q  state=$(lpstat -p "$q" 2>/dev/null | head -1 | sed 's/.*is //')"
+    echo "     uri  = $(device_uri_of "$q")"
+    echo "     drv  = $(qget "$q" driver 2>/dev/null)"
+  done
+  echo
+  echo "---- mDNS 广播 ----"
+  (avahi-browse -rt _ipp._tcp 2>/dev/null | grep -E 'rp=|URF=|ty=' | head -20) || echo "  avahi-browse 不可用"
+  echo
+  echo "---- cupsd error_log 末尾 ----"
+  tail -n 20 /var/log/cups/error_log 2>/dev/null
+}
+
+cmd_add() {
+  need_root; load_conf
+  local uri="" name="" model="" raw=0 f=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --uri) uri="$2"; shift 2;;
+      --name) name="$2"; shift 2;;
+      --model|--ppd) model="$2"; shift 2;;
+      --raw) raw=1; shift;;
+      --list-drivers)
+        f=$(mktemp); lpinfo -m 2>/dev/null > "$f"
+        pick_one "$2" "$f"; rm -f "$f"; shift 2; return 0;;
+      -*) die "未知参数 $1";;
+      *) uri="$1"; shift;;
+    esac
+  done
+  [ -n "$uri" ] || die "用法: s2print add --uri usb://厂商/型号?serial=xxx [--name 队列名] [--model 驱动] [--raw]"
+
+  if [ -z "$name" ]; then
+    case "$uri" in
+      usb://*) uri_parts "$uri"; name="$S2P_QUEUE_PREFIX-$(sanitize "$U_MFG")-$(sanitize "$U_MDL")";;
+      *) name="$S2P_QUEUE_PREFIX-MANUAL";;
+    esac
+  fi
+  name=$(unique_name "$(sanitize "$name")")
+
+  if [ -z "$model" ] && [ "$raw" = "0" ]; then
+    case "$uri" in
+      usb://*)
+        uri_parts "$uri"
+        local id; id=$(ieee_id_of "$U_MFG" "$U_MDL" 2>/dev/null || true)
+        select_driver "$U_MFG" "$U_MDL" "$id" || true
+        model="$SEL_MODEL"; [ -z "$model" ] && model="raw"
+        info "自动选型: ${SEL_MODEL:-raw} (${SEL_NOTE})" ;;
+      *) model="everywhere";;
+    esac
+  fi
+  [ "$raw" = "1" ] && model="raw"
+
+  add_queue "$name" "$uri" "$model" "manual:$uri"
+  qset "$name" uri "$uri"; qset "$name" driver "$model"; qset "$name" note "手动添加"
+  log "已添加队列 $name (驱动 $model)"
+  render_mdns
+  ui_snapshot >/dev/null 2>&1 || true
+}
+
+cmd_del() {
+  need_root; load_conf
+  local q="$1"
+  [ -n "$q" ] || die "用法: s2print del <队列名>"
+  lpadmin -x "$q" || die "删除失败: $q"
+  qdrop "$q"
+  rm -f "$S2P_AVAHI/${S2P_PREFIX}${q}.service"
+  systemctl try-reload-or-restart avahi-daemon
+  log "已删除队列 $q"
+  ui_snapshot >/dev/null 2>&1 || true
+}
+
+cmd_test() {
+  need_root; load_conf
+  local q="${1:-$(our_queues | head -1)}"
+  [ -n "$q" ] || die "没有可用队列"
+  local f=/usr/share/cups/data/testprint
+  if [ ! -f "$f" ]; then
+    f=$(mktemp /tmp/s2print-test.XXXXXX.ps)
+    cat > "$f" <<'PS'
+%!PS-Adobe-3.0
+/Helvetica findfont 18 scalefont setfont
+72 700 moveto (s2print test page) show
+/Helvetica findfont 11 scalefont setfont
+72 670 moveto (If you can read this on paper, the whole chain works.) show
+72 640 moveto (CUPS -> filter -> USB -> printer) show
+72 610 moveto (Potrait line / fill test below) show
+newpath 72 560 moveto 520 560 lineto 520 640 lineto 72 640 lineto closepath stroke
+72 60 moveto (s2print 1.1.1) show
+showpage
+PS
+  fi
+  lp -d "$q" -t "s2print-test" "$f" && log "测试页已提交到 $q, 用 s2print status 观察作业"
+}
+
+cmd_mdns() { need_root; load_conf; render_mdns; }
+
+# =============================================================================
+#  内嵌页面数据快照
+#  fnOS 应用内页面走 /cgi/ThirdParty/s2print/index.cgi/, CGI 只读本快照;
+#  快照由 root 侧在 安装/重扫/巡检/增删队列 之后落盘, 页面不监听任何端口
+# =============================================================================
+local_ipv4() {
+  local ip
+  ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}')
+  [ -n "$ip" ] && { printf '%s' "$ip"; return 0; }
+  hostname -I 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i ~ /^[0-9]+\.[0-9]+\./){print $i; exit}}'
+}
+
+queue_state_of() {
+  local s
+  s=$(lpstat -p "$1" 2>/dev/null | head -1)
+  case "$s" in
+    "")         printf '未知';;
+    *disabled*) printf '已停用';;
+    *printing*) printf '打印中';;
+    *idle*)     printf '空闲';;
+    *)          printf '就绪';;
+  esac
+}
+
+ui_snapshot() {
+  [ "$DRY" = "1" ] && return 0
+  mkdir -p "$S2P_STATE" 2>/dev/null || return 0
+  local f="$S2P_STATE/.ui.tsv.$$" q ty uri drv st jobs adv col dup n631
+  local -a devices=()
+  mapfile -t devices < <(lpinfo -v 2>/dev/null | awk '$1=="direct"{print $2}')
+
+  n631=$( (ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null) | grep -c ':631 ' )
+
+  {
+    printf 'meta\tversion\t%s\n' "$S2P_VER"
+    printf 'meta\ttime\t%s\n' "$(_ts)"
+    printf 'meta\thost\t%s\n' "$(hostname 2>/dev/null)"
+    printf 'meta\tip\t%s\n' "$(local_ipv4)"
+    printf 'meta\ttls\t%s\n' "$(tls_enabled && echo on || echo off)"
+    printf 'svc\tcups\t%s\n' "$(systemctl is-active cups 2>/dev/null || echo unknown)"
+    printf 'svc\tavahi\t%s\n' "$(systemctl is-active avahi-daemon 2>/dev/null || echo unknown)"
+    printf 'svc\tport631\t%s\n' "$n631"
+    printf 'svc\tmdns\t%s\n' "$(ls "$S2P_AVAHI"/${S2P_PREFIX}*.service 2>/dev/null | wc -l)"
+
+    for q in $(queue_list); do
+      ty=$(pretty_name "$q")
+      uri=$(device_uri_of "$q")
+      drv=$(qget "$q" driver 2>/dev/null)
+      [ -z "$drv" ] && drv=$(ppd_attr "$q" NickName 2>/dev/null)
+      drv=${drv%%,*}
+      [ -z "$drv" ] && drv="-"
+      st=$(queue_state_of "$q")
+      case "$uri" in
+        usb://*) printf '%s\n' "${devices[@]}" | grep -qxF "$uri" || st="离线" ;;
+      esac
+      jobs=$(lpstat -o "$q" 2>/dev/null | wc -l)
+      adv=0; [ -f "$S2P_AVAHI/${S2P_PREFIX}${q}.service" ] && adv=1
+      col=F; [ "$(ppd_attr "$q" ColorDevice 2>/dev/null)" = "True" ] && col=T
+      dup=F; ppd_attr "$q" Duplex >/dev/null 2>&1 && dup=T
+      printf 'queue\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$q" "$ty" "$uri" "$st" "$jobs" "$drv" "$adv" "$col" "$dup"
+    done
+
+    # 已插上但还没有队列的直连设备
+    local q2 used=0 u
+    for u in "${devices[@]}"; do
+      [ -n "$u" ] || continue
+      used=0
+      for q2 in $(queue_list); do
+        [ "$(device_uri_of "$q2")" = "$u" ] && { used=1; break; }
+      done
+      [ "$used" = "1" ] && continue
+      uri_parts "$u"
+      printf 'pending\t%s\t%s\t%s\n' "$u" "$U_MFG" "$U_MDL"
+    done
+  } > "$f"
+
+  chmod 0644 "$f" 2>/dev/null
+  mv -f "$f" "$S2P_STATE/ui.tsv" 2>/dev/null
+  return 0
+}
+
+cmd_ui_snapshot() { load_conf; ui_snapshot || return 0; return 0; }
+
+
+cmd_tls() {
+  need_root; load_conf
+  case "$1" in
+    on) S2P_ENABLE_TLS="on"; setup_tls; render_mdns;;
+    off) tls_disable; systemctl restart cups; render_mdns; log "已关闭 TLS";;
+    *) echo "用法: s2print tls on|off";;
+  esac
+}
+
+cmd_explain() {
+  load_conf
+  local u id
+  for u in $(usb_uris); do
+    uri_parts "$u"
+    id=$(ieee_id_of "$U_MFG" "$U_MDL" 2>/dev/null || true)
+    select_driver "$U_MFG" "$U_MDL" "$id" || true
+    printf '%s / %s\n  ID  : %s\n  驱动: %s\n  理由: %s\n\n' \
+      "$U_MFG" "$U_MDL" "${id:-未取到}" "${SEL_MODEL:-<无>}" "$SEL_NOTE"
+  done
+}
+
+usage() {
+  cat <<EOF
+s2print $S2P_VER — USB 打印机 -> AirPrint / Mopria 网络打印机
+
+  s2print install                安装并配置(幂等)
+  s2print uninstall [--purge]    卸载(保留用户其它队列)
+  s2print status                 队列/服务状态
+  s2print doctor                 全量诊断
+  s2print rescan                 重新发现设备并补建队列
+  s2print add --uri <URI> ...    手动添加队列
+  s2print del <队列>
+  s2print test [队列]            打测试页
+  s2print mdns                   重发 Bonjour 广播
+  s2print ui-snapshot            刷新内嵌页面用的状态快照
+  s2print tls on|off             开关 ipps://
+  s2print explain                打印选型推演
+  s2print restore-conf           恢复安装前的 CUPS 配置
+  s2print version
+
+安装包选项: --dry-run  --yes  --offline-dir <deb目录>
+EOF
+}
+
+# =============================================================================
+#  入口
+# =============================================================================
+main() {
+  local cmd="${1:-help}"; shift 2>/dev/null
+  case "$cmd" in
+    install|__install)
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --dry-run) DRY=1; shift;;
+          --yes|-y) ASSUME_YES=1; shift;;
+          --offline-dir) OFFLINE_DIR="$2"; shift 2;;
+          *) warn "忽略未知参数: $1"; shift;;
+        esac
+      done
+      cmd_install ;;
+    uninstall) cmd_uninstall "$@";;
+    restore-conf) cmd_restore_conf;;
+    status) cmd_status;;
+    doctor) cmd_doctor;;
+    rescan) cmd_rescan;;
+    boot) cmd_boot;;
+    health) cmd_health;;
+    add) cmd_add "$@";;
+    del) cmd_del "$@";;
+    test) cmd_test "$@";;
+    mdns) cmd_mdns;;
+    ui-snapshot) cmd_ui_snapshot;;
+    tls) cmd_tls "$@";;
+    explain) cmd_explain;;
+    version|-V|--version) echo "s2print $S2P_VER";;
+    help|-h|--help) usage;;
+    *) usage; exit 2;;
+  esac
+}
+
+main "$@"
+__S2P_EOF__
+__FILE__ etc/s2print.conf 0644 7c1fde30cc96702bade7caa28eb25cc4f58ddc252ca7289bff5a347ee0d88168
+# =============================================================================
+# s2print 1.1.1 运行配置
+# 改完执行: s2print rescan && s2print mdns
+# =============================================================================
+
+# 队列名前缀(所有本系统创建的队列以此开头, 卸载时按前缀清理)
+S2P_QUEUE_PREFIX="S2"
+
+# 是否把局域网里已有的 IPP / 9100 网络打印机也纳管进来
+S2P_INCLUDE_NETWORK="no"
+
+# IPP-over-USB 直通(driverless): auto 检测到 ipp-usb 就建一条 everywhere 队列
+S2P_ENABLE_IPPUSB="auto"
+
+# 631 端口是否同时提供 ipps://(自签证书): auto|on|off
+S2P_ENABLE_TLS="auto"
+
+# Bonjour 广播范围: all 所有队列 / primary 只广播第一个 / off 关闭
+S2P_MDNS_MODE="all"
+
+# 插上打印机是否自动建队列
+S2P_AUTO_PROVISION="yes"
+
+# 找不到匹配驱动时: keep 仍建 raw 队列(可手动补驱动) / skip 直接跳过
+S2P_RAW_POLICY="keep"
+
+# AirPrint 的 URF 能力声明, DM3 为 Debain 系验证过的保守值
+S2P_URF="DM3"
+
+# 巡检时是否自动清理卡死作业(会丢弃用户任务, 默认关)
+S2P_HEALTH_CANCEL_STUCK="no"
+S2P_STUCK_MINUTES="10"
+
+# 是否连非本系统创建的队列一起广播(默认只广播自己的)
+S2P_ADVERTISE_ALL="no"
+__S2P_EOF__
+__FILE__ etc/cupsd.conf 0644 9ddc89df69bd4db1f398fae4fd8c672e8379d6a0dcf3d99e5d7418f85a9cfa4d
+# =============================================================================
+# s2print 1.1.0  —  CUPS 主配置 (由 s2print 管理, 手改会被覆盖)
+# 恢复原配置: s2print restore-conf
+# =============================================================================
+
+LogLevel warn
+MaxLogSize 1m
+
+MaxJobs 200
+MaxJobsPerPrinter 50
+MaxJobsPerUser 50
+PreserveJobHistory Yes
+PreserveJobFiles No
+AutoPurgeJobs No
+
+JobRetryInterval 30
+JobRetryLimit 5
+ErrorPolicy retry-job
+
+# 对局域网提供 IPP 服务
+Port 631
+# 本机域套接字: 本机 lpadmin/lpstat 经它取得 root 身份 (只监听 TCP 时管理操作会被判 Unauthorized)
+Listen /run/cups/cups.sock
+
+# 关掉 cupsd 自己的 Bonjour 注册: 广播统一由 /etc/avahi/services/s2print-*.service 负责,
+# 避免同一队列出现两条互相冲突的 DNS-SD 记录(Android 端会因此识别失败)
+Browsing Off
+BrowseLocalProtocols none
+
+DefaultAuthType Basic
+WebInterface Yes
+ServerAlias *
+
+# 只允许本地网段访问, 同网段手机/电脑即可打印
+<Location />
+  Order allow,deny
+  Allow @LOCAL
+</Location>
+
+<Location /admin>
+  AuthType Default
+  Require user @SYSTEM
+  Order allow,deny
+  Allow @LOCAL
+</Location>
+
+<Location /admin/conf>
+  AuthType Default
+  Require user @SYSTEM
+  Order allow,deny
+  Allow @LOCAL
+</Location>
+
+<Location /printers>
+  Order allow,deny
+  Allow @LOCAL
+</Location>
+
+<Policy default>
+  JobPrivateAccess default
+  JobPrivateValues default
+  SubscriptionPrivateAccess default
+  SubscriptionPrivateValues default
+  <Limit All>
+    Order allow,deny
+    Allow all
+  </Limit>
+</Policy>
+__S2P_EOF__
+__FILE__ etc/cups-files.conf 0640 c14bba315d36031c3b2d9e4fb4c29d86f6f5d110383cb58a089f725a3b0647e3
+# =============================================================================
+# s2print 1.1.0  —  CUPS 运行参数 (由 s2print 管理, 手改会被覆盖)
+# =============================================================================
+
+AccessLog /var/log/cups/access_log
+ErrorLog /var/log/cups/error_log
+PageLog /var/log/cups/page_log
+
+Printcap /run/cups/printcap
+PrintcapFormat BSD
+
+# root 也纳入管理员组, 便于用 root 登录 631 管理页
+SystemGroup lpadmin root
+
+# TLS 段由 s2print tls on 自动追加, 形如:
+# >>> s2print-tls
+# ServerCertificate /etc/s2print/tls/server.crt
+# ServerKey       /etc/s2print/tls/server.key
+# <<< s2print-tls
+__S2P_EOF__
+__FILE__ systemd/s2print.service 0644 d5f987f3578ac3664e10178066fb20133493852d2475859c14af6b28884f3c66
+[Unit]
+Description=s2print 打印服务对齐 (CUPS + Bonjour)
+Documentation=file:/usr/local/s2print/README.md
+After=cups.service avahi-daemon.service network-online.target
+Wants=cups.service avahi-daemon.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/bin/sleep 4
+ExecStart=/usr/local/s2print/bin/s2print boot
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target
+__S2P_EOF__
+__FILE__ systemd/s2print-rescan.service 0644 c0f973b266ce10865e331506c98ce96781f56d8be5c27c43cb89cbafeec94635
+[Unit]
+Description=s2print 打印机热插拔重扫
+After=cups.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStartPre=-/bin/sleep 3
+ExecStart=/usr/local/s2print/bin/s2print rescan
+TimeoutStartSec=120
+__S2P_EOF__
+__FILE__ systemd/s2print-health.service 0644 7f700d05a369f38465ed1e5a7831485ee2648ff6165051d1c6ed2ef449f029db
+[Unit]
+Description=s2print 队列健康巡检
+After=cups.service avahi-daemon.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/s2print/bin/s2print health
+TimeoutStartSec=120
+__S2P_EOF__
+__FILE__ systemd/s2print-health.timer 0644 7558ac8880f86d0db24c410de84b5ca7de0b7f77b2fec58da5f287420e5f529e
+[Unit]
+Description=s2print 队列健康巡检定时器(每 5 分钟)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Unit=s2print-health.service
+
+[Install]
+WantedBy=timers.target
+__S2P_EOF__
+__FILE__ udev/99-s2print.rules 0644 722a775cf993d8c08194ef49489a36a2ea5cd1359b4ed1fb94ed78ac806d6686
+# s2print 1.1.1 — USB 打印机热插拔触发重扫
+# 打印机类接口: base class 07 (Printer), subclass 01
+ACTION=="add", SUBSYSTEM=="usb", ENV{ID_USB_INTERFACES}=="*:0701*", RUN+="/bin/systemctl --no-block restart s2print-rescan.service"
+ACTION=="remove", SUBSYSTEM=="usb", ENV{ID_USB_INTERFACES}=="*:0701*", RUN+="/bin/systemctl --no-block restart s2print-rescan.service"
+# 内核绑定 usblp 的情况
+ACTION=="add", SUBSYSTEM=="usbmisc", KERNEL=="lp[0-9]*", RUN+="/bin/systemctl --no-block restart s2print-rescan.service"
+ACTION=="remove", SUBSYSTEM=="usbmisc", KERNEL=="lp[0-9]*", RUN+="/bin/systemctl --no-block restart s2print-rescan.service"
+# 给 cups 用户直连 USB 的权限
+SUBSYSTEM=="usb", ENV{ID_USB_INTERFACES}=="*:0701*", MODE="0664", GROUP="lp"
+__S2P_EOF__
+__FILE__ README.md 0644 99efa4321c8e53112fc4f4fad0dfc2ec50f9ed250b17bd340c63e000b67f9ea0
+# s2print 1.1.1
+
+把一台没有网口、也不会 AirPrint 的 USB 打印机，变成同一网段里 iPhone / Android
+可以直接点"打印"的网络打印机。
+
+技术路线：CUPS 提供 IPP 服务端 → cups-filters 负责 URF/PWG/PDF 转换 → avahi 广播
+Bonjour 记录（`_ipp._tcp` + `_universal._sub` 子类型给 iOS，`_ipps._tcp` 给 Android）。
+
+## 安装
+
+```bash
+sudo chmod +x s2print-1.1.1.run
+sudo ./s2print-1.1.1.run
+```
+
+安装完成后：
+
+```bash
+s2print status     # 看队列与设备
+s2print doctor     # 出问题时全量诊断
+s2print test       # 打一张测试页
+```
+
+## 手机端
+
+- **iPhone / iPad**：打开任意文档 → 分享 → 打印 → 选由主机名命名的打印机，无需装 App、无需输地址。
+- **Android**：系统"默认打印服务"或 Mopria Print Service 里会出现同名打印机；
+  若列表里看不到，用 Mopria 手动输入 `ipp://<本机IP>:631/printers/<队列名>`。
+
+## 常用命令
+
+| 命令 | 作用 |
+| --- | --- |
+| `s2print status` | 队列、驱动、作业数、设备 URI |
+| `s2print doctor` | 系统/端口/驱动选型/广播/cupsd 日志 一次看全 |
+| `s2print rescan` | 重新发现打印机并补建队列（插拔后一般自动触发） |
+| `s2print explain` | 只做选型推演，不建队列 |
+| `s2print add --uri <URI> --model <驱动>` | 手动建队列 / 指定驱动 |
+| `s2print del <队列>` | 删除队列 |
+| `s2print mdns` | 重发 Bonjour 广播 |
+| `s2print tls on\|off` | 开关 ipps://（Android 新版需要） |
+| `s2print restore-conf` | 恢复安装前的 CUPS 配置 |
+| `s2print uninstall` | 卸载（保留其它非本系统的队列） |
+
+## 应用内页面
+
+装成 fnOS 应用后，桌面「网络打印」图标以应用内窗口打开同源页面 `/cgi/ThirdParty/s2print/index.cgi/`，
+列出所有队列、状态、作业数与 `ipp://` / `ipps://` 地址。页面只读，不监听任何独立端口。
+
+```bash
+s2print ui-snapshot   # 手动刷新页面数据源 /var/lib/s2print/ui.tsv
+```
+
+页面文件在 `ui/`（`config` 入口声明、`index.cgi` 渲染、`index.html` 模板、`images/` 图标），
+安装 / 重扫 / 巡检 / 增删队列后会自动刷新快照。
+
+## 文件位置
+
+| 路径 | 说明 |
+| --- | --- |
+| `/usr/local/s2print/bin/s2print` | 主程序（安装、诊断、运维全在这里） |
+| `/etc/s2print/s2print.conf` | 运行配置 |
+| `/etc/s2print/tls/` | ipps 自签证书 |
+| `/etc/cups/cupsd.conf` | 由 s2print 接管，安装时自动备份原文件 |
+| `/etc/avahi/services/s2print-*.service` | 每个队列的 Bonjour 广播记录 |
+| `/var/lib/s2print/` | 队列元数据、配置备份、安装记录 |
+
+## 边界
+
+- 不碰数据盘（`/vol1` 等），全部写入系统分区与 `/var`。
+- 只允许同网段（`@LOCAL`）访问 631，不向公网暴露。
+- 卸载不会删除你自己创建的其它打印队列。
+- 闭源主机渲染机型（Canon CAPT / UFR II 等）没有 arm64 驱动，会建 raw 队列并明确提示，
+  需要换机型或用带驱动的客户端。
+__S2P_EOF__

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>网络打印</title>
+@@HEAD@@
+<style>
+  :root{
+    --bg:#f5f6f8; --card:#fff; --line:#e5e7eb; --ink:#1f2329; --ink2:#5b6470; --ink3:#8a919c;
+    --acc:#2f6fed; --ok:#12a150; --warn:#d97706; --bad:#d14343; --radius:14px;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#16181c; --card:#1e2127; --line:#2c3138; --ink:#e7e9ee; --ink2:#a8b0bb; --ink3:#7b8494; }
+  }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; background:var(--bg); color:var(--ink);
+    font:15px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif; }
+  .wrap{ max-width:980px; margin:0 auto; padding:22px 20px 34px; }
+  header.top{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:4px; }
+  header.top h1{ font-size:20px; margin:0; letter-spacing:.3px; }
+  .ver{ font-size:12px; color:var(--ink3); border:1px solid var(--line); border-radius:999px; padding:1px 9px; }
+  .spacer{ flex:1; }
+  .refresh{ font-size:13px; color:var(--ink2); text-decoration:none; border:1px solid var(--line);
+    padding:4px 12px; border-radius:999px; background:var(--card); }
+  .refresh:hover{ color:var(--acc); border-color:var(--acc); }
+  .sub{ color:var(--ink3); font-size:13px; margin:0 0 16px; }
+
+  .strip{ display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:18px; }
+  .stat{ background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:12px 14px; }
+  .stat .k{ font-size:12px; color:var(--ink3); margin-bottom:5px; }
+  .stat .v{ font-size:15px; font-weight:600; display:flex; align-items:center; gap:7px; }
+  .dot{ width:8px; height:8px; border-radius:50%; background:var(--ink3); flex:none; }
+  .dot.ok{ background:var(--ok); } .dot.warn{ background:var(--warn); } .dot.bad{ background:var(--bad); }
+
+  h2.sec{ font-size:14px; color:var(--ink2); font-weight:600; margin:22px 0 10px; letter-spacing:.4px; }
+
+  .card{ background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:16px 18px; margin-bottom:12px; }
+  .card .row{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .card h3{ font-size:16px; margin:0; font-weight:650; }
+  .pill{ font-size:12px; border-radius:999px; padding:1px 10px; border:1px solid transparent; }
+  .pill.ok{ color:var(--ok); background:rgba(18,161,80,.10); border-color:rgba(18,161,80,.25); }
+  .pill.warn{ color:var(--warn); background:rgba(217,119,6,.10); border-color:rgba(217,119,6,.25); }
+  .pill.bad{ color:var(--bad); background:rgba(209,67,67,.10); border-color:rgba(209,67,67,.25); }
+  .kv{ display:flex; gap:10px; margin-top:9px; font-size:13px; align-items:baseline; }
+  .kv .k{ color:var(--ink3); width:44px; flex:none; }
+  .kv code, .addr code{ font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12.5px;
+    color:var(--ink2); word-break:break-all; }
+  .badges{ display:flex; gap:6px; flex-wrap:wrap; margin-top:11px; }
+  .badge{ font-size:12px; color:var(--ink2); background:var(--bg); border:1px solid var(--line);
+    border-radius:6px; padding:1px 8px; }
+  .badge.off{ color:var(--ink3); border-style:dashed; }
+  .addr{ margin-top:11px; padding:9px 11px; background:var(--bg); border:1px solid var(--line); border-radius:9px; }
+  .addr .k{ font-size:12px; color:var(--ink3); display:block; margin-bottom:3px; }
+
+  .empty{ background:var(--card); border:1px dashed var(--line); border-radius:var(--radius);
+    padding:28px 18px; text-align:center; color:var(--ink3); font-size:13.5px; }
+  .note{ margin-top:16px; font-size:12.5px; color:var(--ink3); line-height:1.75; }
+  .note b{ color:var(--ink2); font-weight:600; }
+  .warnbar{ background:rgba(217,119,6,.10); border:1px solid rgba(217,119,6,.28); color:var(--warn);
+    border-radius:10px; padding:10px 13px; font-size:13px; margin-bottom:14px; }
+  @media (max-width:640px){ .strip{ grid-template-columns:1fr; } .wrap{ padding:16px 14px 26px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>网络打印</h1>
+    <span class="ver">@@VER@@</span>
+    <span class="spacer"></span>
+    <a class="refresh" href="./">刷新</a>
+  </header>
+  <p class="sub">插在 NAS 上的 USB 打印机，已经变成手机可以直接打印的网络打印机。</p>
+
+  @@NOTICE@@
+
+  <div class="strip">
+    @@STATUS@@
+  </div>
+
+  <h2 class="sec">打印机队列</h2>
+  @@CARDS@@
+
+  @@PENDING@@
+
+  <div class="note">
+    <b>iPhone / iPad</b>：任意文档 → 分享 → 打印，在列表里选上面显示的机型。<br>
+    <b>Android（荣耀等）</b>：设置 → 连接与共享 → 打印 → 默认打印服务，开启“使用 Wi-Fi”。<br>
+    <b>小米 / 红米</b>：系统自带打印与米家只认 Wi-Fi 直连打印机，请安装 Mopria Print Service，并关闭手机“Wi-Fi Direct”开关。<br>
+    <b>Windows / macOS</b>：添加打印机时选 IPP，地址填卡片里的打印地址。
+  </div>
+  <div class="note">
+    @@FOOT@@
+  </div>
+</div>
+</body>
+</html>

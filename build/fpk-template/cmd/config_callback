@@ -1,0 +1,6 @@
+#!/bin/bash
+# s2print · 配置向导提交后: 重新发布广播让配置生效
+
+[ -x /usr/local/s2print/bin/s2print ] && /usr/local/s2print/bin/s2print mdns >/dev/null 2>&1
+
+exit 0

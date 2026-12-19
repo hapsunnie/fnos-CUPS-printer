@@ -1,0 +1,9 @@
+# s2print 1.1.1 — USB 打印机热插拔触发重扫
+# 打印机类接口: base class 07 (Printer), subclass 01
+ACTION=="add", SUBSYSTEM=="usb", ENV{ID_USB_INTERFACES}=="*:0701*", RUN+="/bin/systemctl --no-block restart s2print-rescan.service"
+ACTION=="remove", SUBSYSTEM=="usb", ENV{ID_USB_INTERFACES}=="*:0701*", RUN+="/bin/systemctl --no-block restart s2print-rescan.service"
+# 内核绑定 usblp 的情况
+ACTION=="add", SUBSYSTEM=="usbmisc", KERNEL=="lp[0-9]*", RUN+="/bin/systemctl --no-block restart s2print-rescan.service"
+ACTION=="remove", SUBSYSTEM=="usbmisc", KERNEL=="lp[0-9]*", RUN+="/bin/systemctl --no-block restart s2print-rescan.service"
+# 给 cups 用户直连 USB 的权限
+SUBSYSTEM=="usb", ENV{ID_USB_INTERFACES}=="*:0701*", MODE="0664", GROUP="lp"
