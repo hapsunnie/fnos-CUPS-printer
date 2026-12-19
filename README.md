@@ -14,6 +14,7 @@ fnos-CUPS打印机服务/
 ├── CHANGELOG.md                 版本记录
 ├── LICENSE                      MIT
 ├── 网络打印机设计文档.html        完整设计文档（架构、协议、驱动矩阵、故障矩阵、校验记录）
+├── 打印机兼容性清单.html          机型查询入口、随包驱动覆盖范围、splix/brlaser 完整机型表
 ├── src/                         源码（打包的唯一来源）
 │   ├── bin/s2print              主程序（bash，1333 行，含安装器与全部子命令）
 │   ├── etc/{s2print.conf,cupsd.conf,cups-files.conf}
@@ -129,6 +130,16 @@ fpk 包内 `app.tgz` 的 MD5 由每次打包写入，不做固定值披露；逐
 | 小米 / 红米（HyperOS） | 系统自带打印面板、米家 | **不可见**：这两个入口只扫 Wi-Fi 直连打印机，不实现 mDNS/IPP 发现 |
 | 小米 / 红米（HyperOS） | Mopria Print Service | 可见并可打（需关闭手机“Wi-Fi Direct”开关，否则条目是灰的、点不进去） |
 | Windows / macOS | 手动添加 `ipp://<NAS-IP>:631/printers/<队列>` | 系统自动下载 PPD |
+
+## 机型兼容性
+
+打印机能不能打，取决于驱动；全量清单不在本项目里，而在 OpenPrinting 维护的两个数据库：
+
+- **Driverless 机型**（支持 AirPrint / IPP Everywhere，客户端免驱动）10,284 台：<https://openprinting.github.io/printers/>
+- **需要驱动的老机型**（Foomatic 库，可按厂商 / 驱动 / 支持等级筛）：<https://openprinting.github.io/foomatic/printers/>
+- **按驱动反查支持哪些机型**：<https://openprinting.github.io/foomatic/drivers>
+
+本机最权威的清单永远是 `lpinfo -m`（装完后 8,188 条）与 `sudo s2print explain "型号"`。随包携带的 foo2zjs / brlaser / splix / gutenprint 各覆盖哪些机型、splix 与 brlaser 的完整机型表、四步判断流程、已知做不通的机型，见 **[打印机兼容性清单.html](打印机兼容性清单.html)**。
 
 ## 已验证 / 未验证
 

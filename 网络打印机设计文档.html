@@ -332,6 +332,9 @@ BrowseLocalProtocols none</code></pre>
 
   <h3>型号键（model key）是怎么来的</h3>
   <p>形如 <code>HP LaserJet P1102w</code> 的型号串，中间可能夹着 <code>Pro</code> 之类修饰词；形如 <code>Brother HL-2270DW series</code> 的串尾部还带 <code>series</code>。规则是：先取整串 squash，失败后从尾部单词往前逐段拼接成候选键，丢弃与厂商名相同、或不含数字且短于 6 字符的片段。<code>explain</code> 会把命中的键与理由一起打出来，方便复核。</p>
+
+  <h3>机型清单去哪儿查</h3>
+  <p>本项目不维护兼容列表：CUPS 生态的全量清单由 OpenPrinting 维护，分「无需驱动的 driverless 机型」（<a href="https://openprinting.github.io/printers/">openprinting.github.io/printers/</a>，10,284 台）与「需要驱动的老机型」（<a href="https://openprinting.github.io/foomatic/printers/">Foomatic 库</a>）两半；按驱动反查机型在 <a href="https://openprinting.github.io/foomatic/drivers">foomatic/drivers</a>。落到本机则以 <code>lpinfo -m</code> 与 <code>explain</code> 为准。随包四个驱动各覆盖什么、splix 与 brlaser 的完整机型表、四步判断流程，见同目录的 <code>打印机兼容性清单.html</code>。</p>
 </div>
 
 <h2 id="s5"><span class="num">05</span>目录布局与文件清单</h2>
