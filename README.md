@@ -199,7 +199,9 @@ fpk 包内 `app.tgz` 的 MD5 由每次打包写入（三个包各不相同，属
 
 已验证（签名链）：工程目录送 NAS → `sudo fnpack build`（root 开发者证书）→ 取回；三个包均含 `META-INF/{signature.json,checksums.json,developer.crt}`，算法 `RSA-SHA256`，`signature.json` 的 `certificate_sha256` 与包内 `developer.crt` 的 DER 指纹一致（`e80b8ebd…`），`checksums.json` 16 条逐条复核全对，包内证书与 NAS 上 root 证书逐字节相同。
 
-未验证：签名包在 fnOS 应用中心的实际安装（载荷与未签名包逐文件一致，但签名校验由设备侧执行）；已知 fnOS 1.2.1202 的 `trim_app_center` 对 fnpack 1.3.x 签名包会判 `signatureStatus=invalid`、弹「安装文件校验失败」，换官方证书同样复现，属签名实现与校验规则不兼容——遇到时先按 `checksums.json` 自证包内一致，别改包。另：x86_64 设备上的完整安装只做到结构级（三个包的载荷逐文件 SHA256 零差异、manifest/checksum/CR 断言全过），未在 x86 真机跑一遍；`--uninstall`、TLS 开关、health 定时器在 systemd 环境下的真实运行路径；多队列/多打印机并行场景；fnOS 大版本升级后 `desktop_uidir` 入口是否被重写。
+已验证（签名包实际安装，x86_64 fnOS 真机）：`appcenter-cli install-fpk` 校验签名通过并装成，`appcenter-cli status` 为 `running`、应用中心列表显示 `s2print / 网络打印 / 1.2.3 / running`；18 个依赖按 `amd64` 装齐（`cups` / `cups-daemon` / `cups-filters` / `avahi-daemon` 均 `ii`），8 步安装流程全走完，`cupsd` 在 `631` 响应，systemd 三个单元与 timer 已 enable，自签证书按主机名生成，动作档位默认 `full`；该机当前未接 USB 打印机，`lpstat -p` 无队列、状态页显示「未发现 USB 打印机」，插上后由 udev 自动重扫。
+
+未验证：签名包在 fnOS 应用中心的实际安装（载荷与未签名包逐文件一致，但签名校验由设备侧执行）；已知 fnOS 1.2.1202 的 `trim_app_center` 对 fnpack 1.3.x 签名包会判 `signatureStatus=invalid`、弹「安装文件校验失败」，换官方证书同样复现，属签名实现与校验规则不兼容——遇到时先按 `checksums.json` 自证包内一致，别改包。另：x86_64 真机上的实际出纸（该机当前无 USB 打印机，端到端出纸仍以 arm64 真机为准）；`--uninstall`、TLS 开关、health 定时器在 systemd 环境下的真实运行路径；多队列/多打印机并行场景；fnOS 大版本升级后 `desktop_uidir` 入口是否被重写。
 
 ## 说明
 
