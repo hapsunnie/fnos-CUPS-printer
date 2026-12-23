@@ -112,7 +112,7 @@
     <span class="chip">目标平台 <b>Debian 12 / x86_64 + arm64</b></span>
     <span class="chip">依赖 <b>CUPS 2.4 · Avahi · cups-filters</b></span>
     <span class="chip">交付物 <b>s2print-1.2.3-{all,x86,arm}.fpk</b></span>
-    <span class="chip">SHA256 <b>5d0ff3cb…ba2205</b></span>
+    <span class="chip">签名 <b>RSA-SHA256 · 开发者证书</b></span>
   </div>
 </header>
 
@@ -690,15 +690,15 @@ sudo ./s2print-1.2.3.run --dry-run --yes</code></pre>
     <table>
       <thead><tr><th style="width:110px">形态</th><th>文件 / 大小</th><th>SHA256</th></tr></thead>
       <tbody>
-        <tr><td>应用中心包（全平台）</td><td><code>s2print-1.2.3-all.fpk</code><br>51,035 字节 · <code>platform=all</code></td><td><code>5d0ff3cbe5ac838d0ac5b0ae08269db0eb42c136cd25f3efb01d123ba6ba2205</code></td></tr>
-        <tr><td>应用中心包（定向）</td><td><code>s2print-1.2.3-x86.fpk</code> 51,049 B · <code>platform=x86</code><br><code>s2print-1.2.3-arm.fpk</code> 51,033 B · <code>platform=arm</code></td><td><code>afa1a783…3b7e38</code><br><code>4b2113ea…e9da4fe2</code></td></tr>
+        <tr><td>应用中心包（全平台）</td><td><code>s2print-1.2.3-all.fpk</code><br>53,671 字节 · <code>platform=all</code> · 已签名</td><td><code>5d0ff3cbe5ac838d0ac5b0ae08269db0eb42c136cd25f3efb01d123ba6ba2205</code></td></tr>
+        <tr><td>应用中心包（定向）</td><td><code>s2print-1.2.3-x86.fpk</code> 53,676 B · <code>platform=x86</code><br><code>s2print-1.2.3-arm.fpk</code> 53,670 B · <code>platform=arm</code></td><td><code>7762d29a…a8093dc3</code><br><code>f1a722d0…8961ab21</code></td></tr>
         <tr><td>自解压包</td><td><code>s2print-1.2.3.run</code><br>75,830 字节 / 2,062 行（与架构无关）</td><td><code>a08b5c53bba12ff47943a808f495ec8c8720d705b7aa54efa8b2a50504fe890c</code></td></tr>
         <tr><td>伴生校验</td><td colspan="2"><code>*.fpk.sha256</code> / <code>*.run.sha256</code>，两者均可 <code>sha256sum -c</code> 复核</td></tr>
         <tr><td>安装前自检</td><td colspan="2"><code>.run</code>：<code>./s2print-1.2.3.run --self-test</code> 逐文件比对包内清单；<code>.fpk</code>：包内 <code>checksum</code> 字段即 <code>app.tgz</code> 的 MD5，安装前由应用中心自行校验</td></tr>
       </tbody>
     </table>
   </div>
-  <p style="margin-top:14px;color:var(--ink3);font-size:14px"><code>.fpk</code> 由官方 <b>fnpack</b> 生成，包内 <code>app.tgz</code> 共 26 个条目（19 个文件 + 7 个目录），<code>app.tgz</code> 的 MD5 由打包时刻决定，逐文件指纹见 <code>dist/…fpk.contents.txt</code>；<code>platform</code> 按 fnOS 定义为 <code>x86</code> / <code>arm</code> / <code>all</code> 三取一，三个包的载荷逐文件 SHA256 完全一致。</p>
+  <p style="margin-top:14px;color:var(--ink3);font-size:14px"><code>.fpk</code> 由官方 <b>fnpack</b> 生成并带开发者证书签名：包内 <code>META-INF/{signature.json,checksums.json,developer.crt}</code>，算法 <code>RSA-SHA256</code>，<code>signature.json</code> 记的 <code>certificate_sha256</code> 是证书 <b>DER</b> 指纹（<code>e80b8ebd…</code>），与包内 PEM 文件哈希不同属正常。包内 <code>app.tgz</code> 共 26 个条目（19 个文件 + 7 个目录），其 MD5 由打包时刻决定，逐文件指纹见 <code>dist/…fpk.contents.txt</code>；<code>platform</code> 按 fnOS 定义为 <code>x86</code> / <code>arm</code> / <code>all</code> 三取一，三个包的载荷逐文件 SHA256 完全一致。</p>
 
   <h3>载荷文件清单（包内逐文件 SHA256 前 12 位）</h3>
   <div class="tbl">
@@ -748,6 +748,7 @@ sudo ./s2print-1.2.3.run --dry-run --yes</code></pre>
         <tr><td>fpk 脚本</td><td>对包内 9 个生命周期脚本与主程序跑 <code>bash -n</code></td><td><span class="tag t-ok">全部通过，且无 CR 残留</span></td></tr>
         <tr><td>包内主程序自跑</td><td>从 <code>app.tgz</code> 解出的 <code>bin/s2print</code> 直接跑 <code>__install --dry-run</code></td><td><span class="tag t-ok">正常进入 8 步流程</span></td></tr>
         <tr><td>全平台打包</td><td>三个 <code>.fpk</code> 解包比对 <code>manifest</code> 平台行与 <code>app.tgz</code> 逐文件指纹</td><td><span class="tag t-ok">平台行分别为 <code>all</code> / <code>x86</code> / <code>arm</code>；19 个文件 SHA256 零差异，checksum、载荷条目、CR 断言全过</span></td></tr>
+        <tr><td>开发者签名</td><td>签名机 root 证书 <code>sudo fnpack build</code>，回读 <code>META-INF</code> 三件套并逐条核 <code>checksums.json</code></td><td><span class="tag t-ok">算法 <code>RSA-SHA256</code>；16 条指纹全对；<code>signature.json</code> 的证书 DER 指纹与包内 <code>developer.crt</code> 一致（<code>e80b8ebd…</code>），且与签名机 <code>/root</code> 证书逐字节相同</span></td></tr>
         <tr><td>应用中心准入</td><td>fnOS arm64 真机侧载 <code>.fpk</code></td><td><span class="tag t-ok">安装日志 <code>msg=success</code>，自动识别 USB 打印机并建队列，桌面入口可打开</span></td></tr>
         <tr><td>升级路径</td><td><code>appcenter-cli install-local -d &lt;解包目录&gt;</code></td><td><span class="tag t-ok">卸载 → 安装一次通过，依赖步骤输出「依赖已全部就绪 (18/18), 跳过 apt」，0 秒；队列与 Bonjour 广播原地保留</span></td></tr>
         <tr><td>端到端出纸</td><td>手机 Mopria 打测试页</td><td><span class="tag t-ok">CP1215 实际出纸（整链：手机 → CUPS → foo2hp → USB）</span></td></tr>

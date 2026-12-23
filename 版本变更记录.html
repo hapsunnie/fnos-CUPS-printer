@@ -78,6 +78,7 @@
     <li>三个包的载荷逐文件 SHA256 零差异（19 个文件、<code>app.tgz</code> 26 条目），只有 <code>manifest</code> 的平台行与产物文件名不同；<code>.run</code> 与架构无关，一份通用。</li>
     <li>安装预检（<code>cmd/install_init</code> 与主程序 <code>preflight</code>）把 <code>x86_64</code> / <code>aarch64</code> 都判为受支持，其它架构告警但不阻断。</li>
     <li>闭源驱动的口径同步放宽为「厂商只提供 Windows / macOS 驱动」，不再只对 arm64 成立。</li>
+  <li><b>开发者证书签名</b>：<code>build-fpk.ps1 -Sign</code> 把工程目录送上签名机，用 root 名下证书 <code>sudo fnpack build</code>，取回带 <code>META-INF/{signature.json,checksums.json,developer.crt}</code> 的包；算法 <code>RSA-SHA256</code>，证书 <code>CN=fnOS Development: dev_ca6c06ef5b</code>（DER SHA256 <code>e80b8ebd…</code>，有效期 2026-12-22 → 2027-12-22）。证书只存在签名机 root 家目录，私钥不落数据盘。</li>
   </ul>
   <p style="color:var(--ink3);font-size:14px">验证边界：x86_64 侧完成了结构级校验（manifest / checksum / 载荷条目 / CR / 逐文件指纹全项通过，且与 arm 包内容一致），完整安装流程仍以真机为准。</p>
 </section>
@@ -136,9 +137,9 @@
       <thead><tr><th style="width:88px">版本</th><th style="width:150px">产物</th><th style="width:110px">大小</th><th>SHA256</th></tr></thead>
       <tbody>
         <tr><td>1.2.3</td><td><code>.run</code></td><td>75,830 B</td><td class="hash">a08b5c53bba12ff47943a808f495ec8c8720d705b7aa54efa8b2a50504fe890c</td></tr>
-        <tr><td>1.2.3</td><td><code>-all.fpk</code></td><td>51,035 B</td><td class="hash">5d0ff3cbe5ac838d0ac5b0ae08269db0eb42c136cd25f3efb01d123ba6ba2205</td></tr>
-        <tr><td>1.2.3</td><td><code>-x86.fpk</code></td><td>51,049 B</td><td class="hash">afa1a783e24fd5ddcb61957356aa76c8601778fbdc4636da109803d58e3b7e38</td></tr>
-        <tr><td>1.2.3</td><td><code>-arm.fpk</code></td><td>51,033 B</td><td class="hash">4b2113ea52110f5e21bb5a6c94e40c4a141bbf4977aee6b5946e0728e9da4fe2</td></tr>
+        <tr><td>1.2.3</td><td><code>-all.fpk</code> 签名</td><td>53,671 B</td><td class="hash">99c2c0d11fcec92d4571111bc0ae8197d88dd9742b8589dfe78c4be7c2cc7672</td></tr>
+        <tr><td>1.2.3</td><td><code>-x86.fpk</code> 签名</td><td>53,676 B</td><td class="hash">7762d29a46c599cd0fae63f0a3b292e4eed4cbc9796c7568fd7096b6a8093dc3</td></tr>
+        <tr><td>1.2.3</td><td><code>-arm.fpk</code> 签名</td><td>53,670 B</td><td class="hash">f1a722d0873c69beacb80d449910c76af8060b259db304ea73d1d3858961ab21</td></tr>
         <tr><td>1.2.2</td><td><code>.run</code></td><td>75,721 B</td><td class="hash">b34d12f1f2b05a3adde0cc3931e413324b9f6de2073883e8b1790e95e69a7803</td></tr>
         <tr><td>1.2.2</td><td><code>-arm.fpk</code></td><td>50,926 B</td><td class="hash">5ef6eac66837d3c5351824f02482017925a5e0c837504953b065113a5e73259a</td></tr>
         <tr><td>1.2.1</td><td><code>.run</code></td><td>75,465 B</td><td class="hash">ef2640f7cae4e76c861f3f30f996b060cdfecc90e8a32ebc2a122a51ca4f438a</td></tr>

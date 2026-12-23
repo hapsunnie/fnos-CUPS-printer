@@ -1,7 +1,8 @@
 # s2print 1.2.3 / arm  fpk 内容指纹
-# manifest.checksum (app.tgz md5) = 8ecbba2bbc29684d8b55ccbc95326147
-# 生成时间 = 2026-12-23 17:41:44 +08:00
+# manifest.checksum (app.tgz md5) = a08d0d462c65c8cf6a7eae0ac6989526
+# 生成时间 = 2026-12-23 17:47:44 +08:00
 # 注意: .fpk 的 SHA256 每次打包都会变 (fnpack 写入打包时刻), 追溯请比对本表
+# 签名 = 是 (NAS root 开发者证书, 包内含 META-INF)
 
 aedcf2f0fe88a4c7b5197e9ec0780d2796b9036b53a25087cac5a2163c78e1ae  bin/s2print  58685
 778fc3d064a9e56790902274a88558a9fb8ff62d23722c5d57c4ee4d48af17f5  config/privilege  45

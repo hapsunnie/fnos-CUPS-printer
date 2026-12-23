@@ -24,11 +24,11 @@ CUPS网络打印/
 │   ├── fpk-template/                    manifest、config/{privilege,resource}、wizard/install、cmd/×9、双套图标
 │   └── tools/fnpack.exe                 fnOS 官方打包器 1.3.4（Windows x64）
 └── dist/
-    ├── s2print-1.2.3-all.fpk            应用中心侧载包：全平台（51,035 B）
+    ├── s2print-1.2.3-all.fpk            应用中心签名包：全平台（53,671 B）
     ├── s2print-1.2.3-all.fpk.sha256
     ├── s2print-1.2.3-all.fpk.contents.txt
-    ├── s2print-1.2.3-x86.fpk            同上，仅平台声明为 x86（51,049 B）
-    ├── s2print-1.2.3-arm.fpk            同上，仅平台声明为 arm（51,033 B）
+    ├── s2print-1.2.3-x86.fpk            签名包，仅平台声明为 x86（53,676 B）
+    ├── s2print-1.2.3-arm.fpk            签名包，仅平台声明为 arm（53,670 B）
     ├── s2print-1.2.3.run                自解压安装包，与架构无关（75,830 B）
     └── s2print-1.2.3.run.sha256
 ```
@@ -124,20 +124,45 @@ pwsh -File build\build.ps1 -Version 1.2.3
 
 # .fpk（依赖 build\tools\fnpack.exe）；-Platform 取 all / x86 / arm
 pwsh -File build\build-fpk.ps1 -Version 1.2.3 -Platform all
-pwsh -File build\build-fpk.ps1 -Version 1.2.3 -Platform x86
-pwsh -File build\build-fpk.ps1 -Version 1.2.3 -Platform arm
+
+# 带开发者证书签名（工程目录送上 NAS，用 root 的证书 fnpack build）
+$env:S2_NAS_PASS = "<NAS 口令>"
+pwsh -File build\build-fpk.ps1 -Version 1.2.3 -Platform all -Sign
 ```
 
 `build.ps1` 统一把载荷转 LF、生成逐文件 SHA256 与整体 SHA256，并断言产物内无 CR。`.run` 是逐字节可重现的：同样的源码 + 同样的版本号，打出来 SHA256 一定相同。
 `build-fpk.ps1` 会展开模板 → 填入版本与平台 → 调用 fnpack → 回读包内 `checksum` 与 `app.tgz` 实际 MD5 比对 → 断言载荷条目齐全（含 `ui/` 四个入口文件）→ 断言 cmd 脚本与 `ui/index.cgi` 无 CR → 生成 `dist/<产物>.contents.txt`（包内每个文件的 SHA256 + 大小）。fnpack 会把打包时刻写进条目头，所以 `.fpk` 的 SHA256 每次打包都会变 —— 追溯以 `contents.txt` 为准，不以包级哈希为准。
 
+## 开发者证书签名
+
+`-Sign` 不是本地加签：fnpack 只能对**工程目录**出包，签名材料又只存在于签名机的 `~/.config/fnpack/certificates/`，所以链路是「工程目录送上 NAS → `sudo fnpack build` → 取回签名包」：
+
+```
+本地 tar 工程目录 → scp → admin@<NAS>:/tmp/s2print-sign-<pid>
+远端 tar 解包 → printf <口令> | sudo -S -p '' fnpack build -d p
+取回 s2print.fpk → 断言 META-INF/{signature.json,checksums.json,developer.crt} → 覆盖 dist 产物
+远端临时目录 rm -rf（口令只走 askpass 文件与 stdin，不进命令行与进程列表）
+```
+
+签名结果（三包一致）：
+
+| 项 | 值 |
+|---|---|
+| 算法 | `RSA-SHA256` |
+| 证书主体 | `CN=fnOS Development: dev_ca6c06ef5b, OU=P1, O=fnOS`，签发者 `fnOS App Center CA` |
+| 证书 DER SHA256 | `e80b8ebd7883b2dd04d27a8e48b7fe5df3b80ae2b908965c68fedeaff4e12a53` |
+| 包内 `developer.crt` | PEM，sha256 `4053c976d4795b1a615d95daea2a634e0f71dac128034d0939e9fade77a4e9a9`，与 NAS 上 `/root/.config/fnpack/certificates/developer.crt` 完全一致 |
+| 有效期 | 2026-12-22 → 2027-12-22 |
+
+`signature.json` 里记的是**证书 DER** 指纹（`e80b8ebd…`），不是包内 PEM 文件的哈希，两者不等是正常的；打包器的断言按 DER 比对，不一致会直接失败。`checksums.json` 逐条覆盖包内 16 个文件（含 `app.tgz`），可逐条复核。
+
 ## 当前校验值
 
 | 文件 | 大小 | SHA256 |
 |---|---|---|
-| s2print-1.2.3-all.fpk | 51,035 B | `5d0ff3cbe5ac838d0ac5b0ae08269db0eb42c136cd25f3efb01d123ba6ba2205` |
-| s2print-1.2.3-x86.fpk | 51,049 B | `afa1a783e24fd5ddcb61957356aa76c8601778fbdc4636da109803d58e3b7e38` |
-| s2print-1.2.3-arm.fpk | 51,033 B | `4b2113ea52110f5e21bb5a6c94e40c4a141bbf4977aee6b5946e0728e9da4fe2` |
+| s2print-1.2.3-all.fpk | 53,671 B | `99c2c0d11fcec92d4571111bc0ae8197d88dd9742b8589dfe78c4be7c2cc7672` |
+| s2print-1.2.3-x86.fpk | 53,676 B | `7762d29a46c599cd0fae63f0a3b292e4eed4cbc9796c7568fd7096b6a8093dc3` |
+| s2print-1.2.3-arm.fpk | 53,670 B | `f1a722d0873c69beacb80d449910c76af8060b259db304ea73d1d3858961ab21` |
 | s2print-1.2.3.run | 75,830 B | `a08b5c53bba12ff47943a808f495ec8c8720d705b7aa54efa8b2a50504fe890c` |
 
 fpk 包内 `app.tgz` 的 MD5 由每次打包写入（三个包各不相同，属预期），不做固定值披露；逐文件指纹见各自的 `dist/s2print-1.2.3-*.fpk.contents.txt`（19 个文件，三个包内容完全一致），`app.tgz` 共 26 条目。
@@ -172,8 +197,10 @@ fpk 包内 `app.tgz` 的 MD5 由每次打包写入（三个包各不相同，属
 
 已验证（页面写操作，fnOS 真机）：页面点「打印测试页」→ CGI 写请求 → `s2print-action.path` 触发 `action-drain` → 结果条 **0.5～2 秒自动回显，无需手动刷新** → CUPS 作业 `S2-HP-Color_LaserJet_CP1215-2` 实际出纸，打印页上的 `Created at` 与页面结果条时间戳同源。删除队列 / 换驱动的按钮渲染、二次确认、候选驱动回填均正常，二者走同一条 drain，未单独实点。
 
-未验证：x86_64 设备上的完整安装（本轮只做到结构级：三个包的载荷逐文件 SHA256 零差异、manifest/checksum/CR 断言全过，未在 x86 真机跑一遍）；`--uninstall`、TLS 开关、health 定时器在 systemd 环境下的真实运行路径；多队列/多打印机并行场景；fnOS 大版本升级后 `desktop_uidir` 入口是否被重写。
+已验证（签名链）：工程目录送 NAS → `sudo fnpack build`（root 开发者证书）→ 取回；三个包均含 `META-INF/{signature.json,checksums.json,developer.crt}`，算法 `RSA-SHA256`，`signature.json` 的 `certificate_sha256` 与包内 `developer.crt` 的 DER 指纹一致（`e80b8ebd…`），`checksums.json` 16 条逐条复核全对，包内证书与 NAS 上 root 证书逐字节相同。
+
+未验证：签名包在 fnOS 应用中心的实际安装（载荷与未签名包逐文件一致，但签名校验由设备侧执行）；已知 fnOS 1.2.1202 的 `trim_app_center` 对 fnpack 1.3.x 签名包会判 `signatureStatus=invalid`、弹「安装文件校验失败」，换官方证书同样复现，属签名实现与校验规则不兼容——遇到时先按 `checksums.json` 自证包内一致，别改包。另：x86_64 设备上的完整安装只做到结构级（三个包的载荷逐文件 SHA256 零差异、manifest/checksum/CR 断言全过），未在 x86 真机跑一遍；`--uninstall`、TLS 开关、health 定时器在 systemd 环境下的真实运行路径；多队列/多打印机并行场景；fnOS 大版本升级后 `desktop_uidir` 入口是否被重写。
 
 ## 说明
 
-`.fpk` 由 fnpack `--nosign` 生成，属于本地侧载包，不上架签名分发。对外署名 hapsunnie。
+`.fpk` 由 fnpack 出包并带开发者证书签名（`META-INF/` 三件套），可直接经应用中心安装或提审；`.run` 是独立的自解压通道，不走平台签名。对外署名 hapsunnie。

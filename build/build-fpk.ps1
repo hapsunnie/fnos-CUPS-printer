@@ -1,12 +1,16 @@
 # =============================================================================
 #  s2print fpk 打包器  —  把 src/ 内容打进 fnOS 应用包 (.fpk)
-#  用法:  pwsh -File build\build-fpk.ps1 -Version 1.2.3 [-Platform all|x86|arm]
-#  产物:  dist\s2print-<ver>-<platform>.fpk  +  .sha256
+#  用法:  pwsh -File build\build-fpk.ps1 -Version 1.2.3 -Platform all|x86|arm [-Sign]
+#  产物:  dist\s2print-<ver>-<platform>.fpk  +  .sha256  +  .contents.txt
+#  -Sign:  工程目录送上 NAS，由 root 的开发者证书签名（需 $env:S2_NAS_PASS）
 # =============================================================================
 [CmdletBinding()]
 param(
     [string]$Version  = "1.2.3",
-    [string]$Platform = "arm"
+    [string]$Platform = "arm",
+    [switch]$Sign,
+    [string]$Nas      = "admin@192.168.1.251",
+    [string]$NasTmp   = "/tmp/s2print-sign"
 )
 
 $ErrorActionPreference = "Stop"
@@ -33,6 +37,81 @@ function Copy-Lf([string]$from, [string]$to) {
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
     $t = [IO.File]::ReadAllText($from, [Text.Encoding]::UTF8)
     Write-Lf $to $t
+}
+
+# --- 开发者证书签名：把工程目录送上 NAS，用 root 证书 fnpack build -------------
+#  证书用 `sudo fnpack cert import` 导在 root 名下（~/.config/fnpack/certificates），
+#  只有 root 可见，所以远端必须 sudo；私钥不落到数据盘，临时目录用 /tmp。
+function Invoke-RemoteSign([string]$StageDir) {
+    $pw = $env:S2_NAS_PASS
+    if (-not $pw) { Fail "签名需要环境变量 S2_NAS_PASS（NAS 登录口令，同时用于 sudo）" }
+    foreach ($exe in @("ssh", "scp", "tar")) {
+        if (-not (Get-Command "$exe.exe" -ErrorAction SilentlyContinue)) { Fail "缺少 $exe.exe（Windows OpenSSH 客户端）" }
+    }
+
+    $askDir = Join-Path $env:TEMP ("s2ask-" + [guid]::NewGuid().ToString("N").Substring(0, 6))
+    New-Item -ItemType Directory -Force -Path $askDir | Out-Null
+    $ask = Join-Path $askDir "askpass.cmd"
+    [IO.File]::WriteAllText($ask, "@echo off`r`necho $pw`r`n", [Text.Encoding]::ASCII)
+    $env:SSH_ASKPASS = $ask
+    $env:SSH_ASKPASS_REQUIRE = "force"
+    $env:DISPLAY = "localhost:0"
+
+    $sshOpt = @("-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=10",
+                "-o", "PreferredAuthentications=password", "-o", "PubkeyAuthentication=no",
+                "-o", "NumberOfPasswordPrompts=1")
+    $remote = "$NasTmp-$PID"
+    $tarLocal = Join-Path $env:TEMP ("s2print-stage-" + [guid]::NewGuid().ToString("N").Substring(0, 6) + ".tar")
+
+    try {
+        Say "  签名: 打包工程目录 → $tarLocal" DarkGray
+        & tar -cf $tarLocal -C $StageDir . 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { Fail "本地 tar 打包工程目录失败" }
+
+        Say "  签名: 上传 → ${Nas}:$remote" DarkGray
+        & ssh @sshOpt $Nas "mkdir -p $remote" 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { Fail "无法在 NAS 建临时目录 $remote" }
+        & scp @sshOpt -q $tarLocal "${Nas}:$remote/payload.tar" 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { Fail "scp 上传失败" }
+
+        Say "  签名: 远端解包 + sudo fnpack build（root 开发者证书）" DarkGray
+        & ssh @sshOpt $Nas "cd $remote && mkdir -p p && tar xf payload.tar -C p && ls p/manifest" 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { Fail "远端解包失败" }
+
+        $pw | & ssh @sshOpt $Nas "cd $remote && sudo -S -p '' fnpack build -d p" 2>&1 |
+            ForEach-Object { Say "    $_" DarkGray }
+        if ($LASTEXITCODE -ne 0) { Fail "远端 fnpack build（签名）失败" }
+
+        $signed = Join-Path $Root "s2print.signed.fpk"
+        & scp @sshOpt -q "${Nas}:$remote/s2print.fpk" $signed 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $signed)) { Fail "取回签名包失败" }
+
+        # 签名痕迹硬断言: 没有 META-INF 就当没签上
+        $chk = Join-Path $env:TEMP ("s2sig-" + [guid]::NewGuid().ToString("N").Substring(0, 6))
+        New-Item -ItemType Directory -Force -Path $chk | Out-Null
+        & tar -xf $signed -C $chk 2>&1 | Out-Null
+        foreach ($f in @("META-INF\signature.json", "META-INF\checksums.json", "META-INF\developer.crt")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $chk $f))) { Fail "签名包缺少 $f，视为未签名" }
+        }
+        $sig = [IO.File]::ReadAllText((Join-Path $chk "META-INF\signature.json"))
+        $algo = ([regex]::Match($sig, '"algorithm"\s*:\s*"([^"]+)"')).Groups[1].Value
+        $sigCert = ([regex]::Match($sig, '"certificate_sha256"\s*:\s*"([0-9a-fA-F]+)"')).Groups[1].Value.ToLower()
+        # 包内 developer.crt 是 PEM，signature.json 记的是证书 DER 指纹，必须按 DER 比
+        $crtObj = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2((Join-Path $chk "META-INF\developer.crt"))
+        $sha256 = [System.Security.Cryptography.SHA256]::Create()
+        $derSha = -join ($sha256.ComputeHash($crtObj.RawData) | ForEach-Object { $_.ToString("x2") })
+        if ($derSha -ne $sigCert) { Fail "证书指纹与 signature.json 不一致: 包内=$derSha 声明=$sigCert" }
+        Say ("  [ok] 已签名: 算法={0} 证书(DER) sha256={1} {2}→{3}" -f $algo, $derSha.Substring(0, 16), $crtObj.NotBefore.ToString("yyyy-MM-dd"), $crtObj.NotAfter.ToString("yyyy-MM-dd")) Green
+        Remove-Item -Recurse -Force -LiteralPath $chk
+
+        return $signed
+    } finally {
+        & ssh @sshOpt $Nas "rm -rf $remote" 2>&1 | Out-Null
+        if (Test-Path -LiteralPath $tarLocal) { Remove-Item -LiteralPath $tarLocal -Force }
+        Remove-Item -Recurse -Force -LiteralPath $askDir -ErrorAction SilentlyContinue
+        Remove-Item Env:SSH_ASKPASS -ErrorAction SilentlyContinue
+        Remove-Item Env:SSH_ASKPASS_REQUIRE -ErrorAction SilentlyContinue
+    }
 }
 
 if (-not (Test-Path -LiteralPath $Fnpack)) { Fail "缺少 build\tools\fnpack.exe" }
@@ -106,16 +185,19 @@ Copy-Item -LiteralPath (Join-Path $TplDir "ICON_256.PNG") -Destination (Join-Pat
 #     重打包都会变（.run 才是逐字节可重现的）。追溯不依赖包级哈希，而依赖
 #     下面生成的 <产物>.contents.txt —— 包内每个文件的 SHA256 与权限。
 
-# --- 5. 打包 --------------------------------------------------------------
-Push-Location $Root
-try {
-    $out = & $Fnpack build --nosign -d $FpkDir 2>&1
-} finally { Pop-Location }
-$out | ForEach-Object { Say "    $_" DarkGray }
-if ($LASTEXITCODE -ne 0) { Fail "fnpack build 失败" }
-
-$produced = Join-Path $Root "s2print.fpk"
-if (-not (Test-Path -LiteralPath $produced)) { Fail "未生成 s2print.fpk" }
+# --- 5. 打包（本地未签名 / NAS root 开发者证书签名）------------------------
+if ($Sign) {
+    $produced = Invoke-RemoteSign $FpkDir
+} else {
+    Push-Location $Root
+    try {
+        $out = & $Fnpack build --nosign -d $FpkDir 2>&1
+    } finally { Pop-Location }
+    $out | ForEach-Object { Say "    $_" DarkGray }
+    if ($LASTEXITCODE -ne 0) { Fail "fnpack build 失败" }
+    $produced = Join-Path $Root "s2print.fpk"
+    if (-not (Test-Path -LiteralPath $produced)) { Fail "未生成 s2print.fpk" }
+}
 
 # --- 6. 产物落 dist + 逐项校验 --------------------------------------------
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
@@ -163,6 +245,7 @@ $lines.Add("# s2print $Version / $Platform  fpk 内容指纹")
 $lines.Add("# manifest.checksum (app.tgz md5) = $actual")
 $lines.Add("# 生成时间 = $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')")
 $lines.Add("# 注意: .fpk 的 SHA256 每次打包都会变 (fnpack 写入打包时刻), 追溯请比对本表")
+$lines.Add("# 签名 = " + $(if ($Sign) { "是 (NAS root 开发者证书, 包内含 META-INF)" } else { "否 (fnpack --nosign 侧载包)" }))
 $lines.Add("")
 Get-ChildItem -LiteralPath $appX -Recurse -File | Sort-Object FullName | ForEach-Object {
     $rel = $_.FullName.Substring($appX.Length + 1).Replace("\", "/")

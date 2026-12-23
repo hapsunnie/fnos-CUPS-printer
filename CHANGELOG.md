@@ -7,6 +7,7 @@
 - 全平台交付：`manifest` 的 `platform` 支持 `all` / `x86` / `arm` 三种声明，`build-fpk.ps1 -Platform` 出对应包。同一份载荷在三种声明下逐文件 SHA256 零差异，`-all.fpk` 一份即可覆盖 x86_64 与 arm64。
 - 架构预检放宽：安装器与 `cmd/install_init` 均把 `x86_64` / `aarch64` 视为受支持，其它架构只告警不阻断。
 - 闭源驱动的说明改为「官方只有 Windows/macOS 驱动」，同时覆盖两种架构（Canon LBP/MF 的 CAPT/UFR）。
+- 开发者证书签名：`build-fpk.ps1 -Sign` 把工程目录送上签名机，`sudo fnpack build` 出带 `META-INF/{signature.json,checksums.json,developer.crt}` 的包（`RSA-SHA256`，证书 DER `e80b8ebd…`，2026-12-22 → 2027-12-22）；私钥只在签名机 root 家目录，临时构建目录落 `/tmp` 并即时清理。
 - `.fpk` 仍为 19 个文件 / 26 条目；`.run` 与架构无关，两种架构通用。
 
 ## 1.2.2 — 2026-12-20
