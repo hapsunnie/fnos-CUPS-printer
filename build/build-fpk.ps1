@@ -1,11 +1,11 @@
 # =============================================================================
 #  s2print fpk 打包器  —  把 src/ 内容打进 fnOS 应用包 (.fpk)
-#  用法:  pwsh -File build\build-fpk.ps1 -Version 1.1.0 [-Platform arm]
+#  用法:  pwsh -File build\build-fpk.ps1 -Version 1.2.3 [-Platform all|x86|arm]
 #  产物:  dist\s2print-<ver>-<platform>.fpk  +  .sha256
 # =============================================================================
 [CmdletBinding()]
 param(
-    [string]$Version  = "1.2.2",
+    [string]$Version  = "1.2.3",
     [string]$Platform = "arm"
 )
 

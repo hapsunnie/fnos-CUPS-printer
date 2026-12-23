@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>s2print 1.2.2 · CUPS 网络打印网关设计文档</title>
+<title>s2print 1.2.3 · CUPS 网络打印网关设计文档</title>
 <style>
   :root{
     --bg:#f6f7f9; --panel:#ffffff; --ink:#16181d; --ink2:#4a5058; --ink3:#79818c;
@@ -106,13 +106,13 @@
 <header class="hero">
   <div class="kicker">s2print · design document</div>
   <h1>把 USB 打印机变成手机可直连的<br>AirPrint / Mopria 网络打印机</h1>
-  <p class="sub">面向 fnOS（Debian 12 bookworm）/ arm64 的 CUPS 打印网关：一条命令安装，局域网内 iPhone 与 Android 在系统打印面板里直接看见、直接出纸。</p>
+  <p class="sub">面向 fnOS（Debian 12 bookworm）/ x86_64 与 arm64 的 CUPS 打印网关：一条命令安装，局域网内 iPhone 与 Android 在系统打印面板里直接看见、直接出纸。</p>
   <div class="meta">
-    <span class="chip">版本 <b>1.2.2</b></span>
-    <span class="chip">目标平台 <b>Debian 12 / arm64</b></span>
+    <span class="chip">版本 <b>1.2.3</b></span>
+    <span class="chip">目标平台 <b>Debian 12 / x86_64 + arm64</b></span>
     <span class="chip">依赖 <b>CUPS 2.4 · Avahi · cups-filters</b></span>
-    <span class="chip">交付物 <b>s2print-1.2.2-arm.fpk</b></span>
-    <span class="chip">SHA256 <b>6d6fb523…da411</b></span>
+    <span class="chip">交付物 <b>s2print-1.2.3-{all,x86,arm}.fpk</b></span>
+    <span class="chip">SHA256 <b>5d0ff3cb…ba2205</b></span>
   </div>
 </header>
 
@@ -146,7 +146,7 @@
   </ul>
   <h3>约束</h3>
   <ul>
-    <li>运行平台是 <b>Debian 12 bookworm、arm64</b>（fnOS 基础）；x86_64 可运行但不在支持范围内，安装器会提示。</li>
+    <li>运行平台是 <b>Debian 12 bookworm、x86_64 与 arm64</b>（fnOS 基础）。载荷无编译产物，两种架构共用同一份 <code>app.tgz</code>，架构差异只体现在驱动由设备自身 <code>apt</code> 安装；安装预检对这两种架构均判为受支持，其它架构告警不阻断。</li>
     <li>必须能在<b>没有 systemd 的裁剪环境</b>里做配置级联调；<code>s2print status / doctor / explain</code> 在不依赖 systemd 时也要给结论。</li>
     <li>iOS 的 AirPrint 只认一套固定的 DNS-SD 记录组合；Android 的 Mopria 认另一套。两套<b>必须由同一份记录同时满足</b>，且<b>同一队列全网只能有一条广播源</b>——这是全篇最关键的设计约束，见第 3 节。</li>
   </ul>
@@ -321,8 +321,8 @@ BrowseLocalProtocols none</code></pre>
         </tr>
         <tr>
           <td><b>④ 明确放弃</b></td>
-          <td>以上都不命中，或命中“已知无 arm64 实现”的规则 → 建 raw 队列并在 <code>explain</code> 里给出原因，不建坏队列</td>
-          <td>Canon LBP2900 → <code>Canon LBP(CAPT/UFR): 闭源驱动, arm64 无可用实现, 需换机型</code><br>Zebra ZD230 → <code>ZPL/EPL 标签机: raw 队列 + 客户端用 ZPL 驱动</code></td>
+          <td>以上都不命中，或命中“已知无可用驱动”的规则 → 建 raw 队列并在 <code>explain</code> 里给出原因，不建坏队列</td>
+          <td>Canon LBP2900 → <code>Canon LBP(CAPT/UFR): 闭源驱动, 无 arm64/x86 包, 需换机型</code><br>Zebra ZD230 → <code>ZPL/EPL 标签机: raw 队列 + 客户端用 ZPL 驱动</code></td>
         </tr>
       </tbody>
     </table>
@@ -494,7 +494,7 @@ s2print ui-snapshot   ──►  /var/lib/s2print/ui.tsv  ──►  ui/index.cg
     <table>
       <thead><tr><th style="width:130px">形态</th><th>适用</th><th>做法</th></tr></thead>
       <tbody>
-        <tr><td><code>.fpk</code>（推荐）</td><td>fnOS 应用中心侧载安装，图形化一步到位</td><td>上传 <code>s2print-1.2.2-arm.fpk</code> 到应用中心「手动安装」，装完即生效；卸载走应用中心，队列与备份按提示保留</td></tr>
+        <tr><td><code>.fpk</code>（推荐）</td><td>fnOS 应用中心侧载安装，图形化一步到位</td><td>上传 <code>s2print-1.2.3-all.fpk</code>（x86_64 与 arm64 通用；也可改用 <code>-x86</code> / <code>-arm</code> 定向包）到应用中心「手动安装」，装完即生效；卸载走应用中心，队列与备份按提示保留</td></tr>
         <tr><td><code>.run</code>（自解压）</td><td>非 fnOS 的 Debian/Ubuntu、或想看完整安装输出、想用 <code>--dry-run</code>/<code>--offline-dir</code></td><td>见下方 8 步</td></tr>
       </tbody>
     </table>
@@ -512,18 +512,18 @@ s2print ui-snapshot   ──►  /var/lib/s2print/ui.tsv  ──►  ui/index.cg
 
   <h3>安装（8 步）</h3>
   <pre><code># 校验 → 安装 → 自检
-sha256sum -c s2print-1.2.2.run.sha256
-sudo chmod +x s2print-1.2.2.run
-sudo ./s2print-1.2.2.run            # 交互确认
-sudo ./s2print-1.2.2.run --yes      # 无人值守
+sha256sum -c s2print-1.2.3.run.sha256
+sudo chmod +x s2print-1.2.3.run
+sudo ./s2print-1.2.3.run            # 交互确认
+sudo ./s2print-1.2.3.run --yes      # 无人值守
 
 # 只看不动
-sudo ./s2print-1.2.2.run --dry-run --yes</code></pre>
+sudo ./s2print-1.2.3.run --dry-run --yes</code></pre>
   <div class="tbl">
     <table>
       <thead><tr><th>步骤</th><th>动作</th><th>失败时的处置</th></tr></thead>
       <tbody>
-        <tr><td>1/8</td><td>环境预检：平台、架构、根分区余量</td><td>非 arm64 仅告警不阻断</td></tr>
+        <tr><td>1/8</td><td>环境预检：平台、架构、根分区余量</td><td>x86_64 / arm64 均受支持，其它架构仅告警不阻断</td></tr>
         <tr><td>2/8</td><td>安装依赖：cups / cups-filters / avahi / ipp-usb / gutenprint / foo2zjs / brlaser / splix / foomatic（<b>先查后装</b>：<code>dpkg-query</code> 判定 18 个包，全已装则整段跳过；缺包合并成一次 <code>apt-get install</code>，失败才刷索引重试一次）</td><td>支持 <code>--offline-dir</code> 用预下载 deb 目录，离线装机</td></tr>
         <tr><td>3/8</td><td>备份原 CUPS 配置到 <code>/var/lib/s2print/backup/&lt;时间戳&gt;</code>（只做首次）</td><td>已有备份则保留首次那份</td></tr>
         <tr><td>4/8</td><td>写入受管 CUPS 配置并启动</td><td>启动失败即中止，不做后续改动</td></tr>
@@ -672,7 +672,7 @@ sudo ./s2print-1.2.2.run --dry-run --yes</code></pre>
     <table>
       <thead><tr><th>限制</th><th>说明</th></tr></thead>
       <tbody>
-        <tr><td>闭源驱动机型</td><td>Canon CAPT/UFR（LBP 系列）、部分 Samsung/Xerox 专用驱动无 arm64 实现，本方案明确报“需换机型”，不尝试模拟。</td></tr>
+        <tr><td>闭源驱动机型</td><td>Canon CAPT/UFR（LBP 系列）、部分 Samsung/Xerox 专用驱动只有 Windows / macOS 厂商包，arm64 与 x86_64 的 Linux 仓库里都没有可用实现，本方案明确报“需换机型”，不尝试模拟。</td></tr>
         <tr><td>标签机 / 票据机</td><td>ZPL/EPL/ESC-POS 机型走 raw 队列，排版由客户端负责，服务端不做纸张适配。</td></tr>
         <tr><td>扫描 / 传真</td><td>不涉及。广播里 <code>Scan=F</code> <code>Fax=F</code> 是刻意声明。</td></tr>
         <tr><td>复杂排版保真</td><td>iOS 送来的是光栅化后的 URF，文字已不是矢量；A4 文档清晰度足够，精细图形放大看会略软。</td></tr>
@@ -690,22 +690,23 @@ sudo ./s2print-1.2.2.run --dry-run --yes</code></pre>
     <table>
       <thead><tr><th style="width:110px">形态</th><th>文件 / 大小</th><th>SHA256</th></tr></thead>
       <tbody>
-        <tr><td>应用中心包</td><td><code>s2print-1.2.2-arm.fpk</code><br>50,926 字节</td><td><code>5ef6eac66837d3c5351824f02482017925a5e0c837504953b065113a5e73259a</code></td></tr>
-        <tr><td>自解压包</td><td><code>s2print-1.2.2.run</code><br>75,721 字节 / 2,062 行</td><td><code>b34d12f1f2b05a3adde0cc3931e413324b9f6de2073883e8b1790e95e69a7803</code></td></tr>
+        <tr><td>应用中心包（全平台）</td><td><code>s2print-1.2.3-all.fpk</code><br>51,035 字节 · <code>platform=all</code></td><td><code>5d0ff3cbe5ac838d0ac5b0ae08269db0eb42c136cd25f3efb01d123ba6ba2205</code></td></tr>
+        <tr><td>应用中心包（定向）</td><td><code>s2print-1.2.3-x86.fpk</code> 51,049 B · <code>platform=x86</code><br><code>s2print-1.2.3-arm.fpk</code> 51,033 B · <code>platform=arm</code></td><td><code>afa1a783…3b7e38</code><br><code>4b2113ea…e9da4fe2</code></td></tr>
+        <tr><td>自解压包</td><td><code>s2print-1.2.3.run</code><br>75,830 字节 / 2,062 行（与架构无关）</td><td><code>a08b5c53bba12ff47943a808f495ec8c8720d705b7aa54efa8b2a50504fe890c</code></td></tr>
         <tr><td>伴生校验</td><td colspan="2"><code>*.fpk.sha256</code> / <code>*.run.sha256</code>，两者均可 <code>sha256sum -c</code> 复核</td></tr>
-        <tr><td>安装前自检</td><td colspan="2"><code>.run</code>：<code>./s2print-1.2.2.run --self-test</code> 逐文件比对包内清单；<code>.fpk</code>：包内 <code>checksum</code> 字段即 <code>app.tgz</code> 的 MD5，安装前由应用中心自行校验</td></tr>
+        <tr><td>安装前自检</td><td colspan="2"><code>.run</code>：<code>./s2print-1.2.3.run --self-test</code> 逐文件比对包内清单；<code>.fpk</code>：包内 <code>checksum</code> 字段即 <code>app.tgz</code> 的 MD5，安装前由应用中心自行校验</td></tr>
       </tbody>
     </table>
   </div>
-  <p style="margin-top:14px;color:var(--ink3);font-size:14px"><code>.fpk</code> 由官方 <b>fnpack</b> 生成，包内 <code>app.tgz</code> 共 26 个条目（19 个文件 + 7 个目录），<code>app.tgz</code> 的 MD5 由打包时刻决定，逐文件指纹见 <code>dist/…fpk.contents.txt</code>；<code>platform=arm</code> 对应 fnOS arm64。</p>
+  <p style="margin-top:14px;color:var(--ink3);font-size:14px"><code>.fpk</code> 由官方 <b>fnpack</b> 生成，包内 <code>app.tgz</code> 共 26 个条目（19 个文件 + 7 个目录），<code>app.tgz</code> 的 MD5 由打包时刻决定，逐文件指纹见 <code>dist/…fpk.contents.txt</code>；<code>platform</code> 按 fnOS 定义为 <code>x86</code> / <code>arm</code> / <code>all</code> 三取一，三个包的载荷逐文件 SHA256 完全一致。</p>
 
   <h3>载荷文件清单（包内逐文件 SHA256 前 12 位）</h3>
   <div class="tbl">
     <table>
       <thead><tr><th>路径</th><th>权限</th><th>SHA256（前 12 位）</th></tr></thead>
       <tbody>
-        <tr><td><code>bin/s2print</code></td><td>0755</td><td><code>cfb01a7691ae</code></td></tr>
-        <tr><td><code>etc/s2print.conf</code></td><td>0644</td><td><code>e9d867577957</code></td></tr>
+        <tr><td><code>bin/s2print</code></td><td>0755</td><td><code>aedcf2f0fe88</code></td></tr>
+        <tr><td><code>etc/s2print.conf</code></td><td>0644</td><td><code>a23abe0ad203</code></td></tr>
         <tr><td><code>etc/cupsd.conf</code></td><td>0644</td><td><code>9ddc89df69bd</code></td></tr>
         <tr><td><code>etc/cups-files.conf</code></td><td>0640</td><td><code>c14bba315d36</code></td></tr>
         <tr><td><code>systemd/s2print.service</code></td><td>0644</td><td><code>d5f987f3578a</code></td></tr>
@@ -720,7 +721,7 @@ sudo ./s2print-1.2.2.run --dry-run --yes</code></pre>
         <tr><td><code>ui/index.cgi</code></td><td>0755</td><td><code>388d978274d6</code></td></tr>
         <tr><td><code>ui/index.html</code></td><td>0644</td><td><code>2ceca3009bba</code></td></tr>
         <tr><td><code>ui/images/icon-64.png</code> / <code>icon-256.png</code></td><td>0644</td><td><code>af41c88ae376</code> / <code>63b6b13c3d53</code></td></tr>
-        <tr><td><code>README.md</code></td><td>0644</td><td><code>2b238bbfc6e4</code></td></tr>
+        <tr><td><code>README.md</code></td><td>0644</td><td><code>050bd6185a0c</code></td></tr>
       </tbody>
     </table>
   </div>
@@ -746,6 +747,7 @@ sudo ./s2print-1.2.2.run --dry-run --yes</code></pre>
         <tr><td>fpk 载荷一致</td><td><code>manifest.checksum</code> 与实际 <code>app.tgz</code> 的 MD5 比对</td><td><span class="tag t-ok">一致（<code>a1312c1c…</code>），26 条目</span></td></tr>
         <tr><td>fpk 脚本</td><td>对包内 9 个生命周期脚本与主程序跑 <code>bash -n</code></td><td><span class="tag t-ok">全部通过，且无 CR 残留</span></td></tr>
         <tr><td>包内主程序自跑</td><td>从 <code>app.tgz</code> 解出的 <code>bin/s2print</code> 直接跑 <code>__install --dry-run</code></td><td><span class="tag t-ok">正常进入 8 步流程</span></td></tr>
+        <tr><td>全平台打包</td><td>三个 <code>.fpk</code> 解包比对 <code>manifest</code> 平台行与 <code>app.tgz</code> 逐文件指纹</td><td><span class="tag t-ok">平台行分别为 <code>all</code> / <code>x86</code> / <code>arm</code>；19 个文件 SHA256 零差异，checksum、载荷条目、CR 断言全过</span></td></tr>
         <tr><td>应用中心准入</td><td>fnOS arm64 真机侧载 <code>.fpk</code></td><td><span class="tag t-ok">安装日志 <code>msg=success</code>，自动识别 USB 打印机并建队列，桌面入口可打开</span></td></tr>
         <tr><td>升级路径</td><td><code>appcenter-cli install-local -d &lt;解包目录&gt;</code></td><td><span class="tag t-ok">卸载 → 安装一次通过，依赖步骤输出「依赖已全部就绪 (18/18), 跳过 apt」，0 秒；队列与 Bonjour 广播原地保留</span></td></tr>
         <tr><td>端到端出纸</td><td>手机 Mopria 打测试页</td><td><span class="tag t-ok">CP1215 实际出纸（整链：手机 → CUPS → foo2hp → USB）</span></td></tr>
@@ -758,7 +760,7 @@ sudo ./s2print-1.2.2.run --dry-run --yes</code></pre>
 </div>
 
 <footer>
-  s2print 1.2.2 · 设计文档 · 打印链路全部基于 CUPS 官方组件，本项目仅提供发现、选型、编排与巡检。
+  s2print 1.2.3 · 设计文档 · 打印链路全部基于 CUPS 官方组件，本项目仅提供发现、选型、编排与巡检。
 </footer>
 </div>
 </body>

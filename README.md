@@ -1,4 +1,4 @@
-# s2print · 网络打印（fnOS arm64）
+# s2print · 网络打印（fnOS x86_64 / arm64 全平台）
 
 把插在 NAS 上的 USB 打印机变成手机能直接打印的网络打印机：iPhone / iPad 在系统打印面板里直接勾到，Android 通过默认打印服务发现，Windows / macOS 可用 `ipp://` / `ipps://` 手动添加。
 
@@ -24,18 +24,20 @@ CUPS网络打印/
 │   ├── fpk-template/                    manifest、config/{privilege,resource}、wizard/install、cmd/×9、双套图标
 │   └── tools/fnpack.exe                 fnOS 官方打包器 1.3.4（Windows x64）
 └── dist/
-    ├── s2print-1.2.2-arm.fpk            应用中心侧载包（50,926 B）
-    ├── s2print-1.2.2-arm.fpk.sha256
-    ├── s2print-1.2.2-arm.fpk.contents.txt
-    ├── s2print-1.2.2.run                自解压安装包（75,721 B）
-    └── s2print-1.2.2.run.sha256
+    ├── s2print-1.2.3-all.fpk            应用中心侧载包：全平台（51,035 B）
+    ├── s2print-1.2.3-all.fpk.sha256
+    ├── s2print-1.2.3-all.fpk.contents.txt
+    ├── s2print-1.2.3-x86.fpk            同上，仅平台声明为 x86（51,049 B）
+    ├── s2print-1.2.3-arm.fpk            同上，仅平台声明为 arm（51,033 B）
+    ├── s2print-1.2.3.run                自解压安装包，与架构无关（75,830 B）
+    └── s2print-1.2.3.run.sha256
 ```
 
 ## 安装
 
 ### 形态一：fnOS 应用中心（推荐）
 
-1. 把 `dist/s2print-1.2.2-arm.fpk` 下载到本机；
+1. 把 `dist/s2print-1.2.3-all.fpk` 下载到本机（x86_64、arm64 都用这一个；若应用中心对平台声明有额外校验，改用同名 `-x86` / `-arm` 包）；
 2. fnOS → 应用中心 → 右上「手动安装」→ 选择该 fpk；
 3. 装完即生效，插上打印机会自动建队列，桌面出现「网络打印」图标。
 
@@ -43,14 +45,26 @@ CUPS网络打印/
 
 命令行安装：已装过本应用时 `appcenter-cli install-fpk` 只回一句 `is installed`、不会升级；把 fpk 解开成开发目录后用 `appcenter-cli install-local -d <目录>`（目录里需有 `manifest`、`cmd/`、`config/`、`wizard/`、`app/`，其中 `app.tgz` 要展开成 `app/`），它会走完整的卸载→安装流程。
 
-### 形态二：自解压包 `s2print-1.2.2.run`
+### 平台说明（为什么一个包能跑两种架构）
+
+载荷全部是 bash 脚本、CUPS 配置、systemd/udev 单元与 HTML/CGI 页面，**没有任何编译产物或架构相关二进制**；驱动靠运行时 `apt` 从发行版仓库装，装哪套由设备自身架构决定。所以同一份 `app.tgz` 在 x86_64 与 arm64 上完全一致（逐文件 SHA256 三个包零差异），差别只在 `manifest` 的 `platform` 一行：
+
+| 包 | `manifest` 平台 | 适用 |
+|---|---|---|
+| `-all.fpk` | `all` | 任意架构都可装（Docker 类应用同样用这个值），**推荐** |
+| `-x86.fpk` | `x86` | 只允许 x86_64 设备安装 |
+| `-arm.fpk` | `arm` | 只允许 arm64 设备安装 |
+
+安装器预检对 x86_64 / arm64 都视为受支持，其它架构只告警不阻断。
+
+### 形态二：自解压包 `s2print-1.2.3.run`
 
 ```bash
-sha256sum -c s2print-1.2.2.run.sha256
-sudo ./s2print-1.2.2.run --self-test     # 逐文件比对包内清单
-sudo ./s2print-1.2.2.run                 # 交互确认后安装
-sudo ./s2print-1.2.2.run --dry-run --yes # 只看不动
-sudo ./s2print-1.2.2.run --offline-dir /path/to/debs  # 无外网时装依赖
+sha256sum -c s2print-1.2.3.run.sha256
+sudo ./s2print-1.2.3.run --self-test     # 逐文件比对包内清单
+sudo ./s2print-1.2.3.run                 # 交互确认后安装
+sudo ./s2print-1.2.3.run --dry-run --yes # 只看不动
+sudo ./s2print-1.2.3.run --offline-dir /path/to/debs  # 无外网时装依赖
 ```
 
 两种形态的安装落点一致：程序 `/usr/local/s2print`、CLI `/usr/local/bin/s2print`、配置 `/etc/s2print/s2print.conf`、CUPS 备份 `/var/lib/s2print/backup/<时间戳>`。可以互相覆盖。差别只有一处：`.run` 载荷是 12 个运行文件，**不含 `ui/` 页面四文件**（自检报 `12 个文件`）；应用内页面由 `.fpk` 携带并在 fnOS 桌面挂载。两种形态都会写状态快照 `/var/lib/s2print/ui.tsv`，`.run` 形态只是没有桌面入口。
@@ -105,11 +119,13 @@ s2print uninstall       # 卸载（--purge 连队列与备份一起清）
 ## 重新打包
 
 ```powershell
-# .run
-pwsh -File build\build.ps1 -Version 1.2.2
+# .run（与架构无关，一份即可）
+pwsh -File build\build.ps1 -Version 1.2.3
 
-# .fpk（依赖 build\tools\fnpack.exe）
-pwsh -File build\build-fpk.ps1 -Version 1.2.2 -Platform arm
+# .fpk（依赖 build\tools\fnpack.exe）；-Platform 取 all / x86 / arm
+pwsh -File build\build-fpk.ps1 -Version 1.2.3 -Platform all
+pwsh -File build\build-fpk.ps1 -Version 1.2.3 -Platform x86
+pwsh -File build\build-fpk.ps1 -Version 1.2.3 -Platform arm
 ```
 
 `build.ps1` 统一把载荷转 LF、生成逐文件 SHA256 与整体 SHA256，并断言产物内无 CR。`.run` 是逐字节可重现的：同样的源码 + 同样的版本号，打出来 SHA256 一定相同。
@@ -119,10 +135,12 @@ pwsh -File build\build-fpk.ps1 -Version 1.2.2 -Platform arm
 
 | 文件 | 大小 | SHA256 |
 |---|---|---|
-| s2print-1.2.2-arm.fpk | 50,926 B | `5ef6eac66837d3c5351824f02482017925a5e0c837504953b065113a5e73259a` |
-| s2print-1.2.2.run | 75,721 B | `b34d12f1f2b05a3adde0cc3931e413324b9f6de2073883e8b1790e95e69a7803` |
+| s2print-1.2.3-all.fpk | 51,035 B | `5d0ff3cbe5ac838d0ac5b0ae08269db0eb42c136cd25f3efb01d123ba6ba2205` |
+| s2print-1.2.3-x86.fpk | 51,049 B | `afa1a783e24fd5ddcb61957356aa76c8601778fbdc4636da109803d58e3b7e38` |
+| s2print-1.2.3-arm.fpk | 51,033 B | `4b2113ea52110f5e21bb5a6c94e40c4a141bbf4977aee6b5946e0728e9da4fe2` |
+| s2print-1.2.3.run | 75,830 B | `a08b5c53bba12ff47943a808f495ec8c8720d705b7aa54efa8b2a50504fe890c` |
 
-fpk 包内 `app.tgz` 的 MD5 由每次打包写入，不做固定值披露；逐文件指纹见 `dist/s2print-1.2.2-arm.fpk.contents.txt`（19 个文件），`app.tgz` 共 26 条目。
+fpk 包内 `app.tgz` 的 MD5 由每次打包写入（三个包各不相同，属预期），不做固定值披露；逐文件指纹见各自的 `dist/s2print-1.2.3-*.fpk.contents.txt`（19 个文件，三个包内容完全一致），`app.tgz` 共 26 条目。
 
 ## 客户端支持矩阵（真机实测）
 
@@ -154,7 +172,7 @@ fpk 包内 `app.tgz` 的 MD5 由每次打包写入，不做固定值披露；逐
 
 已验证（页面写操作，fnOS 真机）：页面点「打印测试页」→ CGI 写请求 → `s2print-action.path` 触发 `action-drain` → 结果条 **0.5～2 秒自动回显，无需手动刷新** → CUPS 作业 `S2-HP-Color_LaserJet_CP1215-2` 实际出纸，打印页上的 `Created at` 与页面结果条时间戳同源。删除队列 / 换驱动的按钮渲染、二次确认、候选驱动回填均正常，二者走同一条 drain，未单独实点。
 
-未验证：`--uninstall`、TLS 开关、health 定时器在 systemd 环境下的真实运行路径；多队列/多打印机并行场景；fnOS 大版本升级后 `desktop_uidir` 入口是否被重写。
+未验证：x86_64 设备上的完整安装（本轮只做到结构级：三个包的载荷逐文件 SHA256 零差异、manifest/checksum/CR 断言全过，未在 x86 真机跑一遍）；`--uninstall`、TLS 开关、health 定时器在 systemd 环境下的真实运行路径；多队列/多打印机并行场景；fnOS 大版本升级后 `desktop_uidir` 入口是否被重写。
 
 ## 说明
 

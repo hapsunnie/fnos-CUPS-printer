@@ -56,7 +56,7 @@ footer{margin-top:56px;padding-top:18px;border-top:1px solid var(--line);color:v
 <p class="lead">s2print 不自己维护兼容列表——CUPS 生态的“全量清单”在 OpenPrinting 维护的两个数据库里。本文给出直达入口、本机最权威的查询命令，以及本项目随包携带的几类驱动各自覆盖的机型。</p>
 
 <div class="chips">
-  <span class="chip">适用：fnOS arm64 · CUPS 2.4</span>
+  <span class="chip">适用：fnOS x86_64 / arm64 · CUPS 2.4</span>
   <span class="chip">驱动库：foo2zjs / brlaser / splix / gutenprint / foomatic</span>
   <span class="chip">本文链接核对日期 <b>2026-12-19</b></span>
 </div>
@@ -201,7 +201,7 @@ sudo s2print add --list-drivers</code></pre>
   <table>
     <thead><tr><th style="width:190px">机型</th><th>原因</th><th>处置</th></tr></thead>
     <tbody>
-      <tr><td>Canon LBP 系列（CAPT / UFR II）</td><td>驱动是闭源二进制，只有 x86 版，arm64 上没有可用实现</td><td>换机型，或用带驱动的 Windows 机器共享</td></tr>
+      <tr><td>Canon LBP 系列（CAPT / UFR II）</td><td>驱动是闭源二进制，厂商只发 Windows / macOS 版本；Linux 侧无论 arm64 还是 x86_64 都没有可用实现</td><td>换机型，或用带驱动的 Windows 机器共享</td></tr>
       <tr><td>Zebra ZD 系列等标签机</td><td>ZPL/EPL 是标签指令流，不需要也不需要经过 PDF 渲染</td><td>建 raw 队列，客户端侧用 ZPL 驱动</td></tr>
       <tr><td>Samsung ML-12xx / ML-14xx</td><td>SPL1 老协议，splix 只支持 SPL2/SPLc</td><td>改用 Ghostscript 内置 gdi 驱动的 PPD</td></tr>
       <tr><td>只支持厂商私有协议的便携机</td><td>没有公开 PDL，也没有开源驱动</td><td>无解，换机型</td></tr>

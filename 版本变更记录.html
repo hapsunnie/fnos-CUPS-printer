@@ -64,11 +64,23 @@
   <h1>s2print 版本变更记录</h1>
   <p class="sub">把 USB 打印机变成 AirPrint / IPP 网络打印机。每一版都保留在 <code>dist/</code>，可随时用 <code>sha256sum -c</code> 复核。</p>
   <div class="meta">
-    <span class="chip">当前版本 <b>1.2.2</b></span>
+    <span class="chip">当前版本 <b>1.2.3</b></span>
     <span class="chip">产物 <b>.run + .fpk</b></span>
-    <span class="chip">平台 <b>arm64 · fnOS / Debian 12</b></span>
+    <span class="chip">平台 <b>全平台 · x86_64 + arm64 · fnOS / Debian 12</b></span>
   </div>
 </header>
+
+<section>
+  <h2><span class="num">1.2.3</span>全平台打包（x86_64 + arm64）</h2>
+  <p>载荷本来就是 bash 脚本、CUPS 配置、systemd / udev 单元与 HTML / CGI 页面，没有编译产物；驱动在安装时由 <code>apt</code> 按设备自身架构从发行版仓库装。所以「支持哪些架构」这件事不需要两套代码，只需要在 <code>manifest</code> 里把 <code>platform</code> 声明对。</p>
+  <ul>
+    <li>按 fnOS 官方定义，<code>platform</code> 取 <code>x86</code> / <code>arm</code> / <code>all</code> 三者之一，<code>all</code> 表示不区分架构、所有设备都能下载安装。打包器 <code>build-fpk.ps1 -Platform</code> 直接对应这三个值，出 <code>-all</code> / <code>-x86</code> / <code>-arm</code> 三个包。</li>
+    <li>三个包的载荷逐文件 SHA256 零差异（19 个文件、<code>app.tgz</code> 26 条目），只有 <code>manifest</code> 的平台行与产物文件名不同；<code>.run</code> 与架构无关，一份通用。</li>
+    <li>安装预检（<code>cmd/install_init</code> 与主程序 <code>preflight</code>）把 <code>x86_64</code> / <code>aarch64</code> 都判为受支持，其它架构告警但不阻断。</li>
+    <li>闭源驱动的口径同步放宽为「厂商只提供 Windows / macOS 驱动」，不再只对 arm64 成立。</li>
+  </ul>
+  <p style="color:var(--ink3);font-size:14px">验证边界：x86_64 侧完成了结构级校验（manifest / checksum / 载荷条目 / CR / 逐文件指纹全项通过，且与 arm 包内容一致），完整安装流程仍以真机为准。</p>
+</section>
 
 <section>
   <h2><span class="num">1.2</span>页面写操作（1.2.0 → 1.2.2）</h2>
@@ -123,6 +135,10 @@
     <table>
       <thead><tr><th style="width:88px">版本</th><th style="width:150px">产物</th><th style="width:110px">大小</th><th>SHA256</th></tr></thead>
       <tbody>
+        <tr><td>1.2.3</td><td><code>.run</code></td><td>75,830 B</td><td class="hash">a08b5c53bba12ff47943a808f495ec8c8720d705b7aa54efa8b2a50504fe890c</td></tr>
+        <tr><td>1.2.3</td><td><code>-all.fpk</code></td><td>51,035 B</td><td class="hash">5d0ff3cbe5ac838d0ac5b0ae08269db0eb42c136cd25f3efb01d123ba6ba2205</td></tr>
+        <tr><td>1.2.3</td><td><code>-x86.fpk</code></td><td>51,049 B</td><td class="hash">afa1a783e24fd5ddcb61957356aa76c8601778fbdc4636da109803d58e3b7e38</td></tr>
+        <tr><td>1.2.3</td><td><code>-arm.fpk</code></td><td>51,033 B</td><td class="hash">4b2113ea52110f5e21bb5a6c94e40c4a141bbf4977aee6b5946e0728e9da4fe2</td></tr>
         <tr><td>1.2.2</td><td><code>.run</code></td><td>75,721 B</td><td class="hash">b34d12f1f2b05a3adde0cc3931e413324b9f6de2073883e8b1790e95e69a7803</td></tr>
         <tr><td>1.2.2</td><td><code>-arm.fpk</code></td><td>50,926 B</td><td class="hash">5ef6eac66837d3c5351824f02482017925a5e0c837504953b065113a5e73259a</td></tr>
         <tr><td>1.2.1</td><td><code>.run</code></td><td>75,465 B</td><td class="hash">ef2640f7cae4e76c861f3f30f996b060cdfecc90e8a32ebc2a122a51ca4f438a</td></tr>

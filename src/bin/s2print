@@ -1,10 +1,10 @@
 #!/bin/bash
 # shellcheck shell=bash
 # =============================================================================
-#  s2print 1.2.2
+#  s2print 1.2.3
 #  把一台"不会上网"的 USB 打印机，变成 iOS/Android 可以直接打印的网络打印机
 #  组成: CUPS(IPP 服务端) + cups-filters(URF/PWG 转换) + avahi(Bonjour 广播)
-#  目标平台: fnOS(Debian 12 bookworm) / arm64
+#  目标平台: fnOS(Debian 12 bookworm) / x86_64 + arm64
 #
 #  设计原则:
 #    1. 只动自己的东西: /usr/local/s2print /etc/s2print /etc/cups(先备份) /etc/avahi/services/s2print-*
@@ -12,7 +12,7 @@
 #    3. 不碰数据盘 /vol1 /vol2 ..., 全部落在系统分区与 /var
 # =============================================================================
 
-S2P_VER="1.2.2"
+S2P_VER="1.2.3"
 S2P_HOME="/usr/local/s2print"
 S2P_ETC="/etc/s2print"
 S2P_CONF="$S2P_ETC/s2print.conf"
@@ -327,9 +327,9 @@ select_driver() { # select_driver <mfg> <mdl> <ieee1284 id>
 # ---- Epson ----
 *epson*lq*~gutenprint.*lq,epson24,epson9~Epson LQ 针式 (ESC/P)
 *epson*~gutenprint.*epson,epson~Epson (gutenprint)
-# ---- Canon: CAPT/UFR 闭源, arm64 无驱动, 宁可不建也别乱配 ----
-*canon*lbp*~~Canon LBP(CAPT/UFR): 闭源驱动, arm64 无可用实现, 需换机型
-*canon*mf*~~Canon MF(CAPT/UFR): 闭源驱动, arm64 无可用实现, 需换机型
+# ---- Canon: CAPT/UFR 闭源, 官方只发 Windows/macOS 驱动, 宁可不建也别乱配 ----
+*canon*lbp*~~Canon LBP(CAPT/UFR): 闭源驱动, 无 arm64/x86 包, 需换机型
+*canon*mf*~~Canon MF(CAPT/UFR): 闭源驱动, 无 arm64/x86 包, 需换机型
 *canon*~gutenprint.*canon~Canon (gutenprint)
 # ---- 标签机: 只有 ZPL/EPL 指令, 必须 raw ----
 *zebra*~~ZPL/EPL 标签机: raw 队列 + 客户端用 ZPL 驱动
@@ -628,8 +628,8 @@ preflight() {
   info "平台: $(uname -sr) / $arch"
   [ -r /etc/os-release ] && info "系统: $(. /etc/os-release; echo "$PRETTY_NAME")"
   case "$arch" in
-    aarch64|arm64) ;;
-    *) warn "非 arm64 架构($arch), 继续但不受支持";;
+    x86_64|amd64|aarch64|arm64) ;;
+    *) warn "非 x86_64/arm64 架构($arch), 继续但不受支持";;
   esac
   if [ -r /proc/device-tree/model ]; then info "板型: $(tr -d '\0' < /proc/device-tree/model)"; fi
 

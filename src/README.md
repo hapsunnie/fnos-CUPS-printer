@@ -1,4 +1,4 @@
-# s2print 1.2.2
+# s2print 1.2.3
 
 把一台没有网口、也不会 AirPrint 的 USB 打印机，变成同一网段里 iPhone / Android
 可以直接点"打印"的网络打印机。
@@ -9,8 +9,8 @@ Bonjour 记录（`_ipp._tcp` + `_universal._sub` 子类型给 iOS，`_ipps._tcp`
 ## 安装
 
 ```bash
-sudo chmod +x s2print-1.2.2.run
-sudo ./s2print-1.2.2.run
+sudo chmod +x s2print-1.2.3.run
+sudo ./s2print-1.2.3.run
 ```
 
 安装完成后：
@@ -110,5 +110,5 @@ s2print ui-snapshot   # 手动刷新页面数据源 /var/lib/s2print/ui.tsv
 - 不碰数据盘（`/vol1` 等），全部写入系统分区与 `/var`。
 - 只允许同网段（`@LOCAL`）访问 631，不向公网暴露。
 - 卸载不会删除你自己创建的其它打印队列。
-- 闭源主机渲染机型（Canon CAPT / UFR II 等）没有 arm64 驱动，会建 raw 队列并明确提示，
-  需要换机型或用带驱动的客户端。
+- 闭源主机渲染机型（Canon CAPT / UFR II 等）只有 Windows/macOS 厂商驱动，包装库在
+  arm64 与 x86_64 上都没有可用实现，会建 raw 队列并明确提示，需要换机型或用带驱动的客户端。
