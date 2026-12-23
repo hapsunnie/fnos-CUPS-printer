@@ -1,4 +1,4 @@
-appname       = s2print
+appname       = cupsprint
 version       = __VER__
 display_name  = 网络打印
 desc          = 把插在 NAS 上的 USB 打印机变成手机可直接打印的网络打印机。<br>安装后 iPhone / iPad 在系统打印面板里直接出现，Android 通过默认打印服务发现；同时提供 ipp:// 给 Windows / macOS。<br>插上打印机即可，其余步骤自动完成。
@@ -11,5 +11,5 @@ ctl_stop      = true
 install_type  = root
 disable_authorization_path = true
 desktop_uidir = ui
-desktop_applaunchname = s2print.Application
+desktop_applaunchname = cupsprint.Application
 checkport     = false

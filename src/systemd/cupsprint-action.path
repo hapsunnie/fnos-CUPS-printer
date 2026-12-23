@@ -1,0 +1,10 @@
+[Unit]
+Description=cupsprint 页面动作目录监视
+Documentation=file:/usr/local/cupsprint/README.md
+
+[Path]
+PathExistsGlob=/var/lib/cupsprint/action/q/*.req
+Unit=cupsprint-action.service
+
+[Install]
+WantedBy=multi-user.target

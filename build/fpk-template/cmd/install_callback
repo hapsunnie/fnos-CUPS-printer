@@ -1,5 +1,5 @@
 #!/bin/bash
-# s2print · 安装完成: 落位程序 -> 接管 CUPS -> 建队列 -> 发布广播
+# cupsprint · 安装完成: 落位程序 -> 接管 CUPS -> 建队列 -> 发布广播
 # 输出同时进 应用中心安装日志(stdout) 和 $TRIM_PKGVAR/install.log
 
 VAR="${TRIM_PKGVAR:-/tmp}"
@@ -14,14 +14,14 @@ LOG="$VAR/install.log"
         exit 1
     fi
 
-    chmod +x "$TRIM_APPDEST/bin/s2print" 2>/dev/null
+    chmod +x "$TRIM_APPDEST/bin/cupsprint" 2>/dev/null
     chmod +x "$TRIM_APPDEST/ui/index.cgi" 2>/dev/null
-    mkdir -p /usr/local/s2print || exit 1
-    cp -a "$TRIM_APPDEST"/. /usr/local/s2print/ || exit 1
-    chmod +x /usr/local/s2print/bin/s2print || exit 1
-    chmod +x /usr/local/s2print/ui/index.cgi 2>/dev/null
+    mkdir -p /usr/local/cupsprint || exit 1
+    cp -a "$TRIM_APPDEST"/. /usr/local/cupsprint/ || exit 1
+    chmod +x /usr/local/cupsprint/bin/cupsprint || exit 1
+    chmod +x /usr/local/cupsprint/ui/index.cgi 2>/dev/null
 
-    /usr/local/s2print/bin/s2print __install --yes
+    /usr/local/cupsprint/bin/cupsprint __install --yes
 } 2>&1 | tee -a "$LOG"
 
 exit ${PIPESTATUS[0]}

@@ -1,8 +1,9 @@
-# s2print · 网络打印（fnOS x86_64 / arm64 全平台）
+# cupsprint · CUPS 网络打印服务（fnOS · Debian 12 · x86_64 + arm64 通用）
 
 把插在 NAS 上的 USB 打印机变成手机能直接打印的网络打印机：iPhone / iPad 在系统打印面板里直接勾到，Android 通过默认打印服务发现，Windows / macOS 可用 `ipp://` / `ipps://` 手动添加。
 
 打印机本身不需要有网口，也不需要支持 AirPrint —— 广播与协议转换都在 NAS 上完成。安装后在 fnOS 桌面点「网络打印」图标，可以在应用内页面里看到当前队列、状态和打印地址，不额外监听任何端口。
+> **1.3.0 起改名**：应用标识、命令、安装路径、systemd 单元、Bonjour 服务名统一为 `cupsprint`（旧名 `s2print` 不再保留软链）。1.2.3 及更早的产物与代码仍以 `s2print-*` 名归档在 `Previous_Versions/`，仅作历史回溯。从旧版升级请先在应用中心卸载 `s2print`，再装 `cupsprint`，避免两套单元与广播文件并存。
 
 ## 目录
 
@@ -12,32 +13,32 @@ CUPS网络打印/
 ├── 打印机兼容性清单.html                机型查询入口、随包驱动覆盖范围、splix/brlaser 完整机型表
 ├── README.md                            本文件
 ├── src/                                 源码（打包的唯一来源）
-│   ├── bin/s2print                      主程序（bash，1333 行，含安装器与全部子命令）
-│   ├── etc/{s2print.conf,cupsd.conf,cups-files.conf}
-│   ├── systemd/                         s2print / rescan / health(.service+.timer)
-│   ├── udev/99-s2print.rules            插拔即重扫
+│   ├── bin/cupsprint                      主程序（bash，1593 行，含安装器与全部子命令）
+│   ├── etc/{cupsprint.conf,cupsd.conf,cups-files.conf}
+│   ├── systemd/                         cupsprint / rescan / health(.service+.timer)
+│   ├── udev/99-cupsprint.rules            插拔即重扫
 │   ├── ui/                              应用内页面（config 入口声明 / index.cgi / index.html / images）
-│   └── README.md                        包内说明（会装进 /usr/local/s2print）
+│   └── README.md                        包内说明（会装进 /usr/local/cupsprint）
 ├── build/
 │   ├── build.ps1                        打 .run（参数 -Version）
 │   ├── build-fpk.ps1                    打 .fpk（参数 -Version / -Platform）
 │   ├── fpk-template/                    manifest、config/{privilege,resource}、wizard/install、cmd/×9、双套图标
-│   └── tools/fnpack.exe                 fnOS 官方打包器 1.3.4（Windows x64）
+│   └── tools/fnpack.exe                 fnOS 官方打包器 1.3.3（Windows x64）
 └── dist/
-    ├── s2print-1.2.3-all.fpk            应用中心签名包：全平台（53,671 B）
-    ├── s2print-1.2.3-all.fpk.sha256
-    ├── s2print-1.2.3-all.fpk.contents.txt
-    ├── s2print-1.2.3-x86.fpk            签名包，仅平台声明为 x86（53,676 B）
-    ├── s2print-1.2.3-arm.fpk            签名包，仅平台声明为 arm（53,670 B）
-    ├── s2print-1.2.3.run                自解压安装包，与架构无关（75,830 B）
-    └── s2print-1.2.3.run.sha256
+    ├── cupsprint-1.3.0-all.fpk          应用中心签名包：全平台（53,688 B）
+    ├── cupsprint-1.3.0-all.fpk.sha256
+    ├── cupsprint-1.3.0-all.fpk.contents.txt
+    ├── cupsprint-1.3.0-x86.fpk          签名包，仅平台声明为 x86（53,698 B）
+    ├── cupsprint-1.3.0-arm.fpk          签名包，仅平台声明为 arm（53,689 B）
+    ├── cupsprint-1.3.0.run              自解压安装包，与架构无关（76,015 B）
+    └── cupsprint-1.3.0.run.sha256
 ```
 
 ## 安装
 
 ### 形态一：fnOS 应用中心（推荐）
 
-1. 把 `dist/s2print-1.2.3-all.fpk` 下载到本机（x86_64、arm64 都用这一个；若应用中心对平台声明有额外校验，改用同名 `-x86` / `-arm` 包）；
+1. 把 `dist/cupsprint-1.3.0-all.fpk` 下载到本机（x86_64、arm64 都用这一个；若应用中心对平台声明有额外校验，改用同名 `-x86` / `-arm` 包）；
 2. fnOS → 应用中心 → 右上「手动安装」→ 选择该 fpk；
 3. 装完即生效，插上打印机会自动建队列，桌面出现「网络打印」图标。
 
@@ -57,34 +58,34 @@ CUPS网络打印/
 
 安装器预检对 x86_64 / arm64 都视为受支持，其它架构只告警不阻断。
 
-### 形态二：自解压包 `s2print-1.2.3.run`
+### 形态二：自解压包 `cupsprint-1.3.0.run`
 
 ```bash
-sha256sum -c s2print-1.2.3.run.sha256
-sudo ./s2print-1.2.3.run --self-test     # 逐文件比对包内清单
-sudo ./s2print-1.2.3.run                 # 交互确认后安装
-sudo ./s2print-1.2.3.run --dry-run --yes # 只看不动
-sudo ./s2print-1.2.3.run --offline-dir /path/to/debs  # 无外网时装依赖
+sha256sum -c cupsprint-1.3.0.run.sha256
+sudo ./cupsprint-1.3.0.run --self-test     # 逐文件比对包内清单
+sudo ./cupsprint-1.3.0.run                 # 交互确认后安装
+sudo ./cupsprint-1.3.0.run --dry-run --yes # 只看不动
+sudo ./cupsprint-1.3.0.run --offline-dir /path/to/debs  # 无外网时装依赖
 ```
 
-两种形态的安装落点一致：程序 `/usr/local/s2print`、CLI `/usr/local/bin/s2print`、配置 `/etc/s2print/s2print.conf`、CUPS 备份 `/var/lib/s2print/backup/<时间戳>`。可以互相覆盖。差别只有一处：`.run` 载荷是 12 个运行文件，**不含 `ui/` 页面四文件**（自检报 `12 个文件`）；应用内页面由 `.fpk` 携带并在 fnOS 桌面挂载。两种形态都会写状态快照 `/var/lib/s2print/ui.tsv`，`.run` 形态只是没有桌面入口。
+两种形态的安装落点一致：程序 `/usr/local/cupsprint`、CLI `/usr/local/bin/cupsprint`、配置 `/etc/cupsprint/cupsprint.conf`、CUPS 备份 `/var/lib/cupsprint/backup/<时间戳>`。可以互相覆盖。差别只有一处：`.run` 载荷是 12 个运行文件，**不含 `ui/` 页面四文件**（自检报 `12 个文件`）；应用内页面由 `.fpk` 携带并在 fnOS 桌面挂载。两种形态都会写状态快照 `/var/lib/cupsprint/ui.tsv`，`.run` 形态只是没有桌面入口。
 
 ## 应用内页面
 
 入口：fnOS 桌面 →「网络打印」图标，以应用内窗口（iframe）打开，**不新开浏览器标签、不监听独立端口**。
 
-实现方式：页面走 fnOS 自带的同源 CGI 路径 `/cgi/ThirdParty/s2print/index.cgi/`，由 `app/ui/index.cgi` 现场读取状态快照 `/var/lib/s2print/ui.tsv` 渲染 HTML。快照由 root 侧在这些时机刷新：
+实现方式：页面走 fnOS 自带的同源 CGI 路径 `/cgi/ThirdParty/cupsprint/index.cgi/`，由 `app/ui/index.cgi` 现场读取状态快照 `/var/lib/cupsprint/ui.tsv` 渲染 HTML。快照由 root 侧在这些时机刷新：
 
 | 时机 | 触发者 |
 |---|---|
-| 安装完成 | `install_callback` → `s2print __install` |
-| 插拔打印机 / 重扫 | `udev` → `s2print-rescan.service` |
-| 每 5 分钟巡检 | `s2print-health.timer` |
-| 手动 | `sudo s2print ui-snapshot`，或页面右上「刷新」 |
+| 安装完成 | `install_callback` → `cupsprint __install` |
+| 插拔打印机 / 重扫 | `udev` → `cupsprint-rescan.service` |
+| 每 5 分钟巡检 | `cupsprint-health.timer` |
+| 手动 | `sudo cupsprint ui-snapshot`，或页面右上「刷新」 |
 
 页面内容：三格状态（CUPS 服务 / 631 监听 / Bonjour 广播数量）、每台打印机一张卡片（机型名、队列名、USB 接口、驱动、状态、排队作业数、广播与彩色/双面能力、`ipp://` 与 `ipps://` 打印地址）、以及「已插上、等待入列」的设备。每 45 秒自动重载一次，有动作在飞时自动降到 3 秒。
 
-页面写操作：四个动词走「请求文件 + 白名单 drain」——页面进程从不执行命令，点按钮只把 `动词 + 枚举参数` 写进 `/var/lib/s2print/action/q/*.req`，由 root 侧 `s2print-action.path` 触发 `s2print action-drain` 执行，结果写 `result.tsv` 回显。档位由 `/etc/s2print/s2print.conf` 的 `S2P_WEB_ACTIONS` 控制：
+页面写操作：四个动词走「请求文件 + 白名单 drain」——页面进程从不执行命令，点按钮只把 `动词 + 枚举参数` 写进 `/var/lib/cupsprint/action/q/*.req`，由 root 侧 `cupsprint-action.path` 触发 `cupsprint action-drain` 执行，结果写 `result.tsv` 回显。档位由 `/etc/cupsprint/cupsprint.conf` 的 `CP_WEB_ACTIONS` 控制：
 
 | 值 | 页面可用 |
 |---|---|
@@ -92,7 +93,7 @@ sudo ./s2print-1.2.3.run --offline-dir /path/to/debs  # 无外网时装依赖
 | `safe` | 重新扫描、打印测试页 |
 | `full`（默认） | 再加 删除队列、换驱动 |
 
-动作全部可逆（删队列后插拔 USB 或点「立即扫描」即同名重建），且动词白名单、队列名双校验、驱动只能取自 `lpinfo -m` 实测枚举、请求 120 秒 TTL、drain 侧 `flock` 互斥。真实执行痕迹在 `/var/log/s2print/action.log`，含 `from=<IP> ua=<UA>`——fnOS 页面由入口 `allUsers` 决定可见范围，CGI 拿不到登录账号，IP 是唯一可用的审计维度。
+动作全部可逆（删队列后插拔 USB 或点「立即扫描」即同名重建），且动词白名单、队列名双校验、驱动只能取自 `lpinfo -m` 实测枚举、请求 120 秒 TTL、drain 侧 `flock` 互斥。真实执行痕迹在 `/var/log/cupsprint/action.log`，含 `from=<IP> ua=<UA>`——fnOS 页面由入口 `allUsers` 决定可见范围，CGI 拿不到登录账号，IP 是唯一可用的审计维度。
 
 结果回显：POST 后 CGI 原地轮询 `result.tsv` 最多 4 秒（通常 0.5～2 秒就有结果，一次重载直接带结果回来）；drain 执行期间落 `$ADIR/busy`，页面据此把刷新间隔从 45 秒降到 3 秒，覆盖「请求已读走、结果未写出」的窗口。
 
@@ -103,31 +104,31 @@ sudo ./s2print-1.2.3.run --offline-dir /path/to/debs  # 无外网时装依赖
 ## 日常使用
 
 ```bash
-s2print status          # 队列 / URI / 驱动 / 广播 / 日志尾部，一屏
-s2print doctor          # 逐项体检
-s2print explain 型号     # 打印驱动选型决策
-s2print rescan          # 重扫设备补齐队列
-s2print ui-snapshot     # 只刷新应用内页面的状态快照
-s2print test            # 打内置测试页
-s2print set-driver 队列 auto|raw|model 关键词   # 换驱动（页面「换驱动」的等价命令）
-s2print action-drain    # 手动消费页面动作请求（正常由 s2print-action.path 触发）
-s2print mdns            # 重写并重载 Bonjour 广播
-s2print tls on|off      # 开关 _ipps._tcp + 自签证书
-s2print uninstall       # 卸载（--purge 连队列与备份一起清）
+cupsprint status          # 队列 / URI / 驱动 / 广播 / 日志尾部，一屏
+cupsprint doctor          # 逐项体检
+cupsprint explain 型号     # 打印驱动选型决策
+cupsprint rescan          # 重扫设备补齐队列
+cupsprint ui-snapshot     # 只刷新应用内页面的状态快照
+cupsprint test            # 打内置测试页
+cupsprint set-driver 队列 auto|raw|model 关键词   # 换驱动（页面「换驱动」的等价命令）
+cupsprint action-drain    # 手动消费页面动作请求（正常由 cupsprint-action.path 触发）
+cupsprint mdns            # 重写并重载 Bonjour 广播
+cupsprint tls on|off      # 开关 _ipps._tcp + 自签证书
+cupsprint uninstall       # 卸载（--purge 连队列与备份一起清）
 ```
 
 ## 重新打包
 
 ```powershell
 # .run（与架构无关，一份即可）
-pwsh -File build\build.ps1 -Version 1.2.3
+pwsh -File build\build.ps1 -Version 1.3.0
 
 # .fpk（依赖 build\tools\fnpack.exe）；-Platform 取 all / x86 / arm
-pwsh -File build\build-fpk.ps1 -Version 1.2.3 -Platform all
+pwsh -File build\build-fpk.ps1 -Version 1.3.0 -Platform all
 
 # 带开发者证书签名（工程目录送上 NAS，用 root 的证书 fnpack build）
-$env:S2_NAS_PASS = "<NAS 口令>"
-pwsh -File build\build-fpk.ps1 -Version 1.2.3 -Platform all -Sign
+$env:NAS_PASS = "<NAS 口令>"
+pwsh -File build\build-fpk.ps1 -Version 1.3.0 -Platform all -Sign
 ```
 
 `build.ps1` 统一把载荷转 LF、生成逐文件 SHA256 与整体 SHA256，并断言产物内无 CR。`.run` 是逐字节可重现的：同样的源码 + 同样的版本号，打出来 SHA256 一定相同。
@@ -138,9 +139,9 @@ pwsh -File build\build-fpk.ps1 -Version 1.2.3 -Platform all -Sign
 `-Sign` 不是本地加签：fnpack 只能对**工程目录**出包，签名材料又只存在于签名机的 `~/.config/fnpack/certificates/`，所以链路是「工程目录送上 NAS → `sudo fnpack build` → 取回签名包」：
 
 ```
-本地 tar 工程目录 → scp → admin@<NAS>:/tmp/s2print-sign-<pid>
+本地 tar 工程目录 → scp → admin@<NAS>:/tmp/cupsprint-sign-<pid>
 远端 tar 解包 → printf <口令> | sudo -S -p '' fnpack build -d p
-取回 s2print.fpk → 断言 META-INF/{signature.json,checksums.json,developer.crt} → 覆盖 dist 产物
+取回 cupsprint.fpk → 断言 META-INF/{signature.json,checksums.json,developer.crt} → 覆盖 dist 产物
 远端临时目录 rm -rf（口令只走 askpass 文件与 stdin，不进命令行与进程列表）
 ```
 
@@ -160,12 +161,12 @@ pwsh -File build\build-fpk.ps1 -Version 1.2.3 -Platform all -Sign
 
 | 文件 | 大小 | SHA256 |
 |---|---|---|
-| s2print-1.2.3-all.fpk | 53,671 B | `99c2c0d11fcec92d4571111bc0ae8197d88dd9742b8589dfe78c4be7c2cc7672` |
-| s2print-1.2.3-x86.fpk | 53,676 B | `7762d29a46c599cd0fae63f0a3b292e4eed4cbc9796c7568fd7096b6a8093dc3` |
-| s2print-1.2.3-arm.fpk | 53,670 B | `f1a722d0873c69beacb80d449910c76af8060b259db304ea73d1d3858961ab21` |
-| s2print-1.2.3.run | 75,830 B | `a08b5c53bba12ff47943a808f495ec8c8720d705b7aa54efa8b2a50504fe890c` |
+| cupsprint-1.3.0-all.fpk | 53,688 B | `97fc59aa485ef3bcdd632a0770bb2f8d31033b45b9415c29da0ea60c0dc6498f` |
+| cupsprint-1.3.0-x86.fpk | 53,698 B | `eb9da6d5e00841f4f85ceeb892e74a824fecc8e9d7d318cf72a5b9e3c9070844` |
+| cupsprint-1.3.0-arm.fpk | 53,689 B | `893c2b7ee10283e1b7156f661b5bff8c4ddb05e9dccf9d788ce700ec5e10c033` |
+| cupsprint-1.3.0.run | 76,015 B | `8c1ff69904ade73848a9497bcf8aef34f62e7cbf7ccf512f444ecb0e41b66d3f` |
 
-fpk 包内 `app.tgz` 的 MD5 由每次打包写入（三个包各不相同，属预期），不做固定值披露；逐文件指纹见各自的 `dist/s2print-1.2.3-*.fpk.contents.txt`（19 个文件，三个包内容完全一致），`app.tgz` 共 26 条目。
+fpk 包内 `app.tgz` 的 MD5 由每次打包写入（三个包各不相同，属预期），不做固定值披露；逐文件指纹见各自的 `dist/cupsprint-1.3.0-*.fpk.contents.txt`（19 个文件，三个包内容完全一致），`app.tgz` 共 26 条目。
 
 ## 客户端支持矩阵（真机实测）
 
@@ -185,7 +186,7 @@ fpk 包内 `app.tgz` 的 MD5 由每次打包写入（三个包各不相同，属
 - **需要驱动的老机型**（Foomatic 库，可按厂商/驱动/支持等级筛）：<https://openprinting.github.io/foomatic/printers/>
 - **按驱动反查支持哪些机型**：<https://openprinting.github.io/foomatic/drivers>
 
-本机最权威的清单永远是 `lpinfo -m`（装完后 8,188 条）与 `sudo s2print explain "型号"`。随包携带的 foo2zjs / brlaser / splix / gutenprint 各覆盖哪些机型、splix 与 brlaser 的完整机型表、四步判断流程、已知做不通的机型，见 `打印机兼容性清单.html`。
+本机最权威的清单永远是 `lpinfo -m`（装完后 8,188 条）与 `sudo cupsprint explain "型号"`。随包携带的 foo2zjs / brlaser / splix / gutenprint 各覆盖哪些机型、splix 与 brlaser 的完整机型表、四步判断流程、已知做不通的机型，见 `打印机兼容性清单.html`。
 
 ## 已验证 / 未验证
 
@@ -193,13 +194,14 @@ fpk 包内 `app.tgz` 的 MD5 由每次打包写入（三个包各不相同，属
 
 已验证（Debian 12 / Ubuntu 22.04 侧真实执行）：`cupsd -t` 两文件零告警；8188 条真实驱动清单下 `explain` 对 HP 1020、HP P1102w、Brother HL-2270DW、Samsung ML-1660、Epson LQ-630K 全部命中正确 PPD，Canon LBP2900 与 Zebra ZD230 正确判为无驱动；经域套接字 `lpadmin` 建队列成功且 PPD 落到 `/etc/cups/ppd/`；生成的 avahi `.service` XML 合法、22 条 TXT 记录齐全、UUID 恒定；`--dry-run` 零落盘；fpk 结构 / checksum / 载荷 / `bash -n` 全项通过。
 
-已验证（应用内页面，Linux 桩环境）：`s2print ui-snapshot` 从桩 `lpstat`/`lpinfo`/`systemctl`/`ss` 生成 `ui.tsv`，CGI 渲染出 2 台队列 + 1 台待入列设备，`ipp://`/`ipps://` 地址、状态标签、排队数、页脚时间全部正确；无快照、CUPS 停机两种边界分别落到提示条与空态，无未替换占位符。
+已验证（应用内页面，Linux 桩环境）：`cupsprint ui-snapshot` 从桩 `lpstat`/`lpinfo`/`systemctl`/`ss` 生成 `ui.tsv`，CGI 渲染出 2 台队列 + 1 台待入列设备，`ipp://`/`ipps://` 地址、状态标签、排队数、页脚时间全部正确；无快照、CUPS 停机两种边界分别落到提示条与空态，无未替换占位符。
 
-已验证（页面写操作，fnOS 真机）：页面点「打印测试页」→ CGI 写请求 → `s2print-action.path` 触发 `action-drain` → 结果条 **0.5～2 秒自动回显，无需手动刷新** → CUPS 作业 `S2-HP-Color_LaserJet_CP1215-2` 实际出纸，打印页上的 `Created at` 与页面结果条时间戳同源。删除队列 / 换驱动的按钮渲染、二次确认、候选驱动回填均正常，二者走同一条 drain，未单独实点。
+已验证（页面写操作，fnOS 真机）：页面点「打印测试页」→ CGI 写请求 → `cupsprint-action.path` 触发 `action-drain` → 结果条 **0.5～2 秒自动回显，无需手动刷新** → CUPS 作业 `CP-HP-Color_LaserJet_CP1215-2` 实际出纸，打印页上的 `Created at` 与页面结果条时间戳同源。删除队列 / 换驱动的按钮渲染、二次确认、候选驱动回填均正常，二者走同一条 drain，未单独实点。
 
 已验证（签名链）：工程目录送 NAS → `sudo fnpack build`（root 开发者证书）→ 取回；三个包均含 `META-INF/{signature.json,checksums.json,developer.crt}`，算法 `RSA-SHA256`，`signature.json` 的 `certificate_sha256` 与包内 `developer.crt` 的 DER 指纹一致（`e80b8ebd…`），`checksums.json` 16 条逐条复核全对，包内证书与 NAS 上 root 证书逐字节相同。
 
-已验证（签名包实际安装，x86_64 fnOS 真机）：`appcenter-cli install-fpk` 校验签名通过并装成，`appcenter-cli status` 为 `running`、应用中心列表显示 `s2print / 网络打印 / 1.2.3 / running`；18 个依赖按 `amd64` 装齐（`cups` / `cups-daemon` / `cups-filters` / `avahi-daemon` 均 `ii`），8 步安装流程全走完，`cupsd` 在 `631` 响应，systemd 三个单元与 timer 已 enable，自签证书按主机名生成，动作档位默认 `full`；该机当前未接 USB 打印机，`lpstat -p` 无队列、状态页显示「未发现 USB 打印机」，插上后由 udev 自动重扫。
+已验证（1.3.0 改名后重打包，构建机实测）：三包 `manifest` 依次为 `appname=cupsprint` / `version=1.3.0` / `platform=all|x86|arm`；`app.tgz` 内 19 个文件逐条 SHA256 三包零差异；包内 `checksums.json` 16 条与实际文件逐条复核 0 不符；`META-INF` 三件套齐全且证书 DER 指纹仍为 `e80b8ebd…`；`.run` 在 Debian 12 上 `--self-test` 报「12 个文件全部匹配」、`--version` 输出 `cupsprint 1.3.0`，`bin/cupsprint` / `ui/index.cgi` / 9 个 `cmd/*` 共 11 个脚本 `bash -n` 全过，产物纯 LF 无 CR。
+已验证（签名包实际安装，x86_64 fnOS 真机）：`appcenter-cli install-fpk` 校验签名通过并装成，`appcenter-cli status` 为 `running`、应用中心列表显示 `网络打印 / 1.2.3 / running`（该次装的是改名前的 `s2print` 包）；18 个依赖按 `amd64` 装齐（`cups` / `cups-daemon` / `cups-filters` / `avahi-daemon` 均 `ii`），8 步安装流程全走完，`cupsd` 在 `631` 响应，systemd 三个单元与 timer 已 enable，自签证书按主机名生成，动作档位默认 `full`；该机当前未接 USB 打印机，`lpstat -p` 无队列、状态页显示「未发现 USB 打印机」，插上后由 udev 自动重扫。
 
 未验证：签名包在 fnOS 应用中心的实际安装（载荷与未签名包逐文件一致，但签名校验由设备侧执行）；已知 fnOS 1.2.1202 的 `trim_app_center` 对 fnpack 1.3.x 签名包会判 `signatureStatus=invalid`、弹「安装文件校验失败」，换官方证书同样复现，属签名实现与校验规则不兼容——遇到时先按 `checksums.json` 自证包内一致，别改包。另：x86_64 真机上的实际出纸（该机当前无 USB 打印机，端到端出纸仍以 arm64 真机为准）；`--uninstall`、TLS 开关、health 定时器在 systemd 环境下的真实运行路径；多队列/多打印机并行场景；fnOS 大版本升级后 `desktop_uidir` 入口是否被重写。
 

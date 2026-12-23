@@ -1,10 +1,10 @@
 # =============================================================================
-#  build.ps1 — 把 src/ 打包成单文件自解压安装包 s2print-<ver>.run
-#  产物: dist\s2print-<ver>.run  dist\s2print-<ver>.run.sha256
+#  build.ps1 — 把 src/ 打包成单文件自解压安装包 cupsprint-<ver>.run
+#  产物: dist\cupsprint-<ver>.run  dist\cupsprint-<ver>.run.sha256
 #  设计: 不打包 tar, 用 __FILE__ 段直接内嵌文本, 装机时逐文件 sha256 校验
 # =============================================================================
 param(
-  [string]$Version = "1.2.3",
+  [string]$Version = "1.3.0",
   [string]$OutDir  = ""
 )
 
@@ -13,19 +13,19 @@ $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 if (-not $OutDir) { $OutDir = Join-Path $Root "dist" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
-# 源文件 -> 安装落点(相对 /usr/local/s2print) + 权限
+# 源文件 -> 安装落点(相对 /usr/local/cupsprint) + 权限
 $Files = @(
-  @{ Src = "src/bin/s2print";              Rel = "bin/s2print";              Mode = "0755" },
-  @{ Src = "src/etc/s2print.conf";         Rel = "etc/s2print.conf";         Mode = "0644" },
+  @{ Src = "src/bin/cupsprint";              Rel = "bin/cupsprint";              Mode = "0755" },
+  @{ Src = "src/etc/cupsprint.conf";         Rel = "etc/cupsprint.conf";         Mode = "0644" },
   @{ Src = "src/etc/cupsd.conf";           Rel = "etc/cupsd.conf";           Mode = "0644" },
   @{ Src = "src/etc/cups-files.conf";      Rel = "etc/cups-files.conf";      Mode = "0640" },
-  @{ Src = "src/systemd/s2print.service";         Rel = "systemd/s2print.service";         Mode = "0644" },
-  @{ Src = "src/systemd/s2print-rescan.service";  Rel = "systemd/s2print-rescan.service";  Mode = "0644" },
-  @{ Src = "src/systemd/s2print-health.service";  Rel = "systemd/s2print-health.service";  Mode = "0644" },
-  @{ Src = "src/systemd/s2print-health.timer";    Rel = "systemd/s2print-health.timer";    Mode = "0644" },
-  @{ Src = "src/systemd/s2print-action.service";  Rel = "systemd/s2print-action.service";  Mode = "0644" },
-  @{ Src = "src/systemd/s2print-action.path";     Rel = "systemd/s2print-action.path";     Mode = "0644" },
-  @{ Src = "src/udev/99-s2print.rules";    Rel = "udev/99-s2print.rules";    Mode = "0644" },
+  @{ Src = "src/systemd/cupsprint.service";         Rel = "systemd/cupsprint.service";         Mode = "0644" },
+  @{ Src = "src/systemd/cupsprint-rescan.service";  Rel = "systemd/cupsprint-rescan.service";  Mode = "0644" },
+  @{ Src = "src/systemd/cupsprint-health.service";  Rel = "systemd/cupsprint-health.service";  Mode = "0644" },
+  @{ Src = "src/systemd/cupsprint-health.timer";    Rel = "systemd/cupsprint-health.timer";    Mode = "0644" },
+  @{ Src = "src/systemd/cupsprint-action.service";  Rel = "systemd/cupsprint-action.service";  Mode = "0644" },
+  @{ Src = "src/systemd/cupsprint-action.path";     Rel = "systemd/cupsprint-action.path";     Mode = "0644" },
+  @{ Src = "src/udev/99-cupsprint.rules";    Rel = "udev/99-cupsprint.rules";    Mode = "0644" },
   @{ Src = "src/README.md";                Rel = "README.md";                Mode = "0644" }
 )
 
@@ -52,14 +52,14 @@ $sb = New-Object System.Text.StringBuilder
 $header = @'
 #!/bin/bash
 # =============================================================================
-#  s2print __VER__  自解压安装包
-#  用法: sudo ./s2print-__VER__.run [--dry-run] [--offline-dir DIR]
-#        ./s2print-__VER__.run --self-test     只校验包完整性, 不装
-#        sudo ./s2print-__VER__.run --uninstall
+#  cupsprint __VER__  自解压安装包
+#  用法: sudo ./cupsprint-__VER__.run [--dry-run] [--offline-dir DIR]
+#        ./cupsprint-__VER__.run --self-test     只校验包完整性, 不装
+#        sudo ./cupsprint-__VER__.run --uninstall
 # =============================================================================
 set -u
-S2P_VER="__VER__"
-TARGET="/usr/local/s2print"
+CP_VER="__VER__"
+TARGET="/usr/local/cupsprint"
 BODY_START="__PAYLOAD_BEGIN__"
 SELF="$0"
 
@@ -78,7 +78,7 @@ unpack() {
       for(i=1;i<n;i++){ q=q"/"a[i]; system("mkdir -p \"" q "\"") }
     }
     /^__FILE__ / { rel=$2; mode=$3; out=dest"/"rel; mkdirs(out); printf "" > out; next }
-    /^__S2P_EOF__$/ { close(out); out=""; next }
+    /^__CP_EOF__$/ { close(out); out=""; next }
     out!="" { print >> out }
   '
 }
@@ -106,29 +106,29 @@ list_files() { payload_stream | awk '/^__FILE__ /{print "  "$2" ("$3")"}'; }
 
 case "${1:-}" in
   --self-test)
-    tmp=$(mktemp -d /tmp/s2print-selftest.XXXXXX) || fail "mktemp 失败"
+    tmp=$(mktemp -d /tmp/cupsprint-selftest.XXXXXX) || fail "mktemp 失败"
     trap 'rm -rf "$tmp"' EXIT
     unpack "$tmp" || fail "解包失败"
     verify "$tmp" || fail "包完整性校验失败"
-    say "[ok] 自检通过: s2print $S2P_VER, $(payload_stream | awk '/^__FILE__ /{c++} END{print c+0}') 个文件全部匹配"
+    say "[ok] 自检通过: cupsprint $CP_VER, $(payload_stream | awk '/^__FILE__ /{c++} END{print c+0}') 个文件全部匹配"
     exit 0 ;;
   --list)
     list_files; exit 0 ;;
   --version|-V)
-    say "s2print $S2P_VER"; exit 0 ;;
+    say "cupsprint $CP_VER"; exit 0 ;;
   --help|-h)
     sed -n '3,12p' "$SELF"; exit 0 ;;
   --uninstall)
     need_root "$@"
-    [ -x "$TARGET/bin/s2print" ] || fail "未检测到已安装的 s2print"
+    [ -x "$TARGET/bin/cupsprint" ] || fail "未检测到已安装的 cupsprint"
     shift
-    exec "$TARGET/bin/s2print" uninstall "$@" ;;
+    exec "$TARGET/bin/cupsprint" uninstall "$@" ;;
 esac
 
 need_root "$@"
 
 say ""
-say "  s2print $S2P_VER  安装包"
+say "  cupsprint $CP_VER  安装包"
 say "  ------------------------------------------"
 say "  目标目录: $TARGET"
 say ""
@@ -137,29 +137,29 @@ say ""
 DRYSTAGE=""
 for a in "$@"; do [ "$a" = "--dry-run" ] && DRYSTAGE=1; done
 if [ -n "$DRYSTAGE" ]; then
-  STAGE=$(mktemp -d /tmp/s2print-dryrun.XXXXXX) || fail "mktemp 失败"
+  STAGE=$(mktemp -d /tmp/cupsprint-dryrun.XXXXXX) || fail "mktemp 失败"
   trap 'rm -rf "$STAGE"' EXIT
   unpack "$STAGE" || fail "解包失败"
   verify "$STAGE" || fail "包完整性校验失败"
   say "  [ok] 解包完成, 文件校验全部通过 (演练目录 $STAGE, 不写入 $TARGET)"
   say ""
-  "$STAGE/bin/s2print" __install "$@"; rc=$?
+  "$STAGE/bin/cupsprint" __install "$@"; rc=$?
   rm -rf "$STAGE"
   exit $rc
 fi
 
 # 旧版本保留一份可回退的副本
-if [ -f "$TARGET/bin/s2print" ]; then
+if [ -f "$TARGET/bin/cupsprint" ]; then
   mkdir -p "$TARGET/.prev"
-  cp -a "$TARGET/bin/s2print" "$TARGET/.prev/s2print.prev" 2>/dev/null || true
-  say "  [i] 检测到旧版本, 已备份到 $TARGET/.prev/s2print.prev"
+  cp -a "$TARGET/bin/cupsprint" "$TARGET/.prev/cupsprint.prev" 2>/dev/null || true
+  say "  [i] 检测到旧版本, 已备份到 $TARGET/.prev/cupsprint.prev"
 fi
 
 mkdir -p "$TARGET" || fail "无法创建 $TARGET"
 unpack "$TARGET" || fail "解包失败"
 if ! verify "$TARGET"; then
-  if [ -f "$TARGET/.prev/s2print.prev" ]; then
-    cp -a "$TARGET/.prev/s2print.prev" "$TARGET/bin/s2print"
+  if [ -f "$TARGET/.prev/cupsprint.prev" ]; then
+    cp -a "$TARGET/.prev/cupsprint.prev" "$TARGET/bin/cupsprint"
     say "[!] 已回退到上一版"
   fi
   fail "文件校验失败, 安装中止"
@@ -167,7 +167,7 @@ fi
 say "  [ok] 解包完成, 文件校验全部通过"
 say ""
 
-exec "$TARGET/bin/s2print" __install "$@"
+exec "$TARGET/bin/cupsprint" __install "$@"
 '@
 
 $header = Normalize $header
@@ -186,12 +186,12 @@ foreach ($f in $Files) {
   $sha = Sha256Hex $bytes
   [void]$sb.Append("__FILE__ $($f.Rel) $($f.Mode) $sha`n")
   [void]$sb.Append($norm)
-  [void]$sb.Append("__S2P_EOF__`n")
+  [void]$sb.Append("__CP_EOF__`n")
   Write-Host ("  + {0,-40} {1} {2}" -f $f.Rel, $f.Mode, $sha.Substring(0,12))
 }
 
 $outText = $sb.ToString()
-$outFile = Join-Path $OutDir ("s2print-{0}.run" -f $Version)
+$outFile = Join-Path $OutDir ("cupsprint-{0}.run" -f $Version)
 [System.IO.File]::WriteAllText($outFile, $outText, $enc)
 
 # LF 校验: 不允许出现 CR
@@ -200,7 +200,7 @@ if ($raw -contains 13) { throw "产物含 CR 字符, 行尾不是纯 LF" }
 
 $fileSha = Sha256Hex $raw
 $sumFile = "$outFile.sha256"
-[System.IO.File]::WriteAllText($sumFile, ("{0}  s2print-{1}.run`n" -f $fileSha, $Version), $enc)
+[System.IO.File]::WriteAllText($sumFile, ("{0}  cupsprint-{1}.run`n" -f $fileSha, $Version), $enc)
 
 $lines = ($outText -split "`n").Count
 Write-Host ""

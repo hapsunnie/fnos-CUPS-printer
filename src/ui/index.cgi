@@ -1,10 +1,10 @@
 #!/bin/bash
 # =============================================================================
-#  s2print 内嵌页面 (fnOS CGI)
-#  访问路径: /cgi/ThirdParty/s2print/index.cgi/
-#  数据来源: s2print ui-snapshot 落下的 /var/lib/s2print/ui.tsv (只读)
-#  写操作:   只把"动词 + 枚举参数"写成请求文件, 由 root 侧 s2print-action.path
-#            触发 s2print action-drain 执行; 本 CGI 不执行任何命令
+#  cupsprint 内嵌页面 (fnOS CGI)
+#  访问路径: /cgi/ThirdParty/cupsprint/index.cgi/
+#  数据来源: cupsprint ui-snapshot 落下的 /var/lib/cupsprint/ui.tsv (只读)
+#  写操作:   只把"动词 + 枚举参数"写成请求文件, 由 root 侧 cupsprint-action.path
+#            触发 cupsprint action-drain 执行; 本 CGI 不执行任何命令
 # =============================================================================
 set -u
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -13,19 +13,19 @@ umask 022
 
 SELF_DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
 TPL="$SELF_DIR/index.html"
-STATE="${S2PRINT_UI_STATE:-/var/lib/s2print/ui.tsv}"
-BIN=/usr/local/s2print/bin/s2print
-[ -x "$BIN" ] || BIN="$SELF_DIR/../bin/s2print"
+STATE="${CUPSPRINT_UI_STATE:-/var/lib/cupsprint/ui.tsv}"
+BIN=/usr/local/cupsprint/bin/cupsprint
+[ -x "$BIN" ] || BIN="$SELF_DIR/../bin/cupsprint"
 
 # --- 配置(只读主程序的默认值, 不执行任何动作) --------------------------------
 MODE="full"
-ADIR="/var/lib/s2print/action"
-if [ -r /etc/s2print/s2print.conf ]; then
+ADIR="/var/lib/cupsprint/action"
+if [ -r /etc/cupsprint/cupsprint.conf ]; then
   # shellcheck disable=SC1091
-  . /etc/s2print/s2print.conf 2>/dev/null
+  . /etc/cupsprint/cupsprint.conf 2>/dev/null
 fi
-MODE="${S2P_WEB_ACTIONS:-full}"
-ADIR="${S2P_ACTION_DIR:-/var/lib/s2print/action}"
+MODE="${CP_WEB_ACTIONS:-full}"
+ADIR="${CP_ACTION_DIR:-/var/lib/cupsprint/action}"
 
 h() { # html 转义
   printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'
@@ -92,7 +92,7 @@ if [ "${REQUEST_METHOD:-GET}" = "POST" ]; then
     if [ -z "$post_err" ]; then
       case "$r_verb" in
         rescan|test) [ "$MODE" = "off" ] && post_err="页面写操作已关闭";;
-        *)           [ "$MODE" = "full" ] || post_err="该操作需要 S2P_WEB_ACTIONS=full";;
+        *)           [ "$MODE" = "full" ] || post_err="该操作需要 CP_WEB_ACTIONS=full";;
       esac
     fi
     if [ -z "$post_err" ] && [ "$ACT_OK" != "1" ]; then
@@ -136,7 +136,7 @@ if [ -x "$BIN" ]; then
   [ "$stale" = "1" ] && "$BIN" ui-snapshot >/dev/null 2>&1
 fi
 
-tmp=$(mktemp -d /tmp/s2print-ui.XXXXXX) || {
+tmp=$(mktemp -d /tmp/cupsprint-ui.XXXXXX) || {
   printf 'Content-Type: text/html; charset=utf-8\r\n\r\n<html><body>临时目录创建失败</body></html>'
   exit 0
 }
@@ -228,7 +228,7 @@ if [ -r "$STATE" ]; then
             printf '  <div class="acts"><form method="post" action="./">%s%s<button class="btn" type="submit">重新扫描并建队列</button></form></div>\n' \
               "$(hidden token "$TOKEN")" "$(hidden verb "rescan")"
           else
-            printf '  <div class="badges"><span class="badge off">执行 s2print rescan 或重新插拔即可自动建立</span></div>\n'
+            printf '  <div class="badges"><span class="badge off">执行 cupsprint rescan 或重新插拔即可自动建立</span></div>\n'
           fi
           printf '</article>\n'
         } >> "$tmp/pending" ;;
@@ -273,7 +273,7 @@ svc_text() { # systemd 状态 -> 中文
     printf '<div class="rbar err"><b>未执行</b> %s</div>\n' "$(h "$post_err")"
   fi
   if [ "$MODE" != "off" ] && [ "$ACT_OK" != "1" ]; then
-    printf '<div class="rbar err">页面写操作暂不可用（动作目录不可写）。请在终端执行：<code>sudo s2print rescan</code> / <code>sudo s2print test &lt;队列&gt;</code></div>\n'
+    printf '<div class="rbar err">页面写操作暂不可用（动作目录不可写）。请在终端执行：<code>sudo cupsprint rescan</code> / <code>sudo cupsprint test &lt;队列&gt;</code></div>\n'
   fi
   if [ -r "$ADIR/result.tsv" ]; then
     IFS=$'\t' read -r a_epoch a_verb a_status a_queue a_msg a_cands < "$ADIR/result.tsv" || true
@@ -300,7 +300,7 @@ svc_text() { # systemd 状态 -> 中文
 if [ ! -r "$STATE" ]; then
   printf '<div class="warnbar">还没有读到打印机状态。如果刚安装完，稍等几秒后点右上角“刷新”。</div>' > "$tmp/notice"
 elif [ "$q_cups" != "active" ]; then
-  printf '<div class="warnbar">CUPS 服务当前不是运行状态，手机此时看不到打印机。可在终端执行 sudo s2print doctor 查看原因。</div>' > "$tmp/notice"
+  printf '<div class="warnbar">CUPS 服务当前不是运行状态，手机此时看不到打印机。可在终端执行 sudo cupsprint doctor 查看原因。</div>' > "$tmp/notice"
 elif [ "$q_avahi" != "active" ]; then
   printf '<div class="warnbar">Bonjour 广播服务未运行，iOS / Android 的自动发现会失效；ipp:// 地址仍然可用。</div>' > "$tmp/notice"
 fi
@@ -311,7 +311,7 @@ fi
     printf '，也可以 <form method="post" action="./" style="display:inline">%s%s<button class="btn sm" type="submit">立即扫描</button></form>' \
       "$(hidden token "$TOKEN")" "$(hidden verb "rescan")"
   else
-    printf '；也可以在终端执行 <code>sudo s2print rescan</code>'
+    printf '；也可以在终端执行 <code>sudo cupsprint rescan</code>'
   fi
   printf '。</div>\n'
 } > "$tmp/cards"

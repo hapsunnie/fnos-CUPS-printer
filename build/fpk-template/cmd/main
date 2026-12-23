@@ -1,5 +1,5 @@
 #!/bin/bash
-# s2print · 运行状态检查 (ctl_stop=false, 不提供手动启停)
+# cupsprint · 运行状态检查 (ctl_stop=true: 应用中心据此显示运行状态与「打开」)
 # status: 0 = 运行中, 3 = 未运行
 
 case "$1" in
@@ -12,7 +12,7 @@ status)
     ;;
 start)
     systemctl start cups 2>/dev/null
-    [ -x /usr/local/s2print/bin/s2print ] && /usr/local/s2print/bin/s2print boot >/dev/null 2>&1
+    [ -x /usr/local/cupsprint/bin/cupsprint ] && /usr/local/cupsprint/bin/cupsprint boot >/dev/null 2>&1
     exit 0
     ;;
 stop)

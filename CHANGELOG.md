@@ -2,6 +2,12 @@
 
 产物一律放在 `dist/`（当前版本）与 `Previous_Versions/<版本>/`（历史版本），每个产物旁边都有 `.sha256`；`.fpk` 另附 `.contents.txt` 逐文件指纹。
 
+## 1.3.0 — 2026-12-23
+
+- **改名 `cupsprint`**：应用标识、命令、安装路径、systemd 单元、Bonjour 服务名、udev 规则、CGI 入口、环境变量前缀统一换代——`s2print` → `cupsprint`、`S2P_*` → `CP_*`、队列前缀 `S2-` → `CP-`、页面状态变量 `S2PRINT_UI_STATE` → `CUPSPRINT_UI_STATE`。落点：`/usr/local/cupsprint`、`/etc/cupsprint/cupsprint.conf`、`/var/lib/cupsprint`、`/var/log/cupsprint`、`cupsprint.service` / `cupsprint-rescan.service` / `cupsprint-health.{service,timer}` / `cupsprint-action.{service,path}`、`/etc/udev/rules.d/99-cupsprint.rules`、`/etc/avahi/services/cupsprint-*.service`。不再保留旧名软链。
+- 三个平台包与自解压包全部按新名重打并重新签名（`RSA-SHA256`，证书 DER `e80b8ebd…`，有效期不变）；`app.tgz` 仍 19 个文件 / 26 条目，三包逐文件 SHA256 零差异。
+- 打包器口令变量改名 `S2_NAS_PASS` → `NAS_PASS`；`fnpack` 版本口径按签名机实际 1.3.3 记录。
+- 升级须知：旧 `s2print` 与本版是两套独立单元与广播文件，升级需先在应用中心卸载旧版再装本版。
 ## 1.2.3 — 2026-12-23
 
 - 全平台交付：`manifest` 的 `platform` 支持 `all` / `x86` / `arm` 三种声明，`build-fpk.ps1 -Platform` 出对应包。同一份载荷在三种声明下逐文件 SHA256 零差异，`-all.fpk` 一份即可覆盖 x86_64 与 arm64。

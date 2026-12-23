@@ -1,8 +1,8 @@
 #!/bin/bash
-# s2print · 卸载前: 停止自有单元, 避免卸载过程中被拉起
+# cupsprint · 卸载前: 停止自有单元, 避免卸载过程中被拉起
 
-systemctl disable --now s2print-health.timer 2>/dev/null
-systemctl disable --now s2print.service 2>/dev/null
-systemctl stop s2print-rescan.service 2>/dev/null
+systemctl disable --now cupsprint-health.timer 2>/dev/null
+systemctl disable --now cupsprint.service 2>/dev/null
+systemctl stop cupsprint-rescan.service 2>/dev/null
 
 exit 0

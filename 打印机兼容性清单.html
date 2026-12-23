@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>打印机兼容性与驱动清单 · s2print</title>
+<title>打印机兼容性与驱动清单 · cupsprint</title>
 <style>
 :root{
   --bg:#0e1116; --card:#161b22; --card2:#1c232c; --line:#2a323c; --ink:#e6edf3; --ink2:#a7b3c2; --ink3:#7d8896;
@@ -53,7 +53,7 @@ footer{margin-top:56px;padding-top:18px;border-top:1px solid var(--line);color:v
 <div class="wrap">
 
 <h1>打印机兼容性与驱动清单</h1>
-<p class="lead">s2print 不自己维护兼容列表——CUPS 生态的“全量清单”在 OpenPrinting 维护的两个数据库里。本文给出直达入口、本机最权威的查询命令，以及本项目随包携带的几类驱动各自覆盖的机型。</p>
+<p class="lead">cupsprint 不自己维护兼容列表——CUPS 生态的“全量清单”在 OpenPrinting 维护的两个数据库里。本文给出直达入口、本机最权威的查询命令，以及本项目随包携带的几类驱动各自覆盖的机型。</p>
 
 <div class="chips">
   <span class="chip">适用：fnOS x86_64 / arm64 · CUPS 2.4</span>
@@ -96,7 +96,7 @@ footer{margin-top:56px;padding-top:18px;border-top:1px solid var(--line);color:v
 
 <h2 id="s2"><span class="num">02</span>本机清单才是最权威的</h2>
 <div class="card">
-<p>联网数据库只代表“驱动支持”，真正能不能打取决于<strong>这台 NAS 上实际装了哪些驱动</strong>。装完 s2print 后，本机就有 8,000 条以上的 PPD 清单，直接查它：</p>
+<p>联网数据库只代表“驱动支持”，真正能不能打取决于<strong>这台 NAS 上实际装了哪些驱动</strong>。装完 cupsprint 后，本机就有 8,000 条以上的 PPD 清单，直接查它：</p>
 <pre><code># 本机可用的全部驱动 / PPD（按厂商、型号排序，装了哪些驱动就有哪些）
 lpinfo -m | wc -l          # 本机实测 8188 条
 lpinfo -m | grep -i "cp1215"
@@ -104,12 +104,12 @@ lpinfo -m | grep -i "cp1215"
 # 只看某个驱动的条目
 lpinfo -m | grep -i "brlaser\|splix\|foo2zjs"
 
-# 让 s2print 给出选型结论：命中哪一级、命中哪条 PPD、为什么放弃
-sudo s2print explain "HP LaserJet 1020"
+# 让 cupsprint 给出选型结论：命中哪一级、命中哪条 PPD、为什么放弃
+sudo cupsprint explain "HP LaserJet 1020"
 
 # 建队列时列出可手动指定的驱动
-sudo s2print add --list-drivers</code></pre>
-<p><code>explain</code> 的判定顺序是：IPP-over-USB 直通 → 精确型号 PPD → 同系列 PPD → 通用驱动（PCL/PS）→ 无驱动。前三级命中就建队列，最后一级按 <code>S2P_RAW_POLICY</code> 决定是建 raw 队列还是跳过。</p>
+sudo cupsprint add --list-drivers</code></pre>
+<p><code>explain</code> 的判定顺序是：IPP-over-USB 直通 → 精确型号 PPD → 同系列 PPD → 通用驱动（PCL/PS）→ 无驱动。前三级命中就建队列，最后一级按 <code>CP_RAW_POLICY</code> 决定是建 raw 队列还是跳过。</p>
 <p class="note">查不到型号不等于打不了：很多机器用“同系列 PPD”就能出纸，<code>explain</code> 会把这类候选一并列出。</p>
 </div>
 
@@ -147,7 +147,7 @@ sudo s2print add --list-drivers</code></pre>
     </tbody>
   </table>
 </div>
-<p class="note">四个驱动都随 s2print 的依赖步骤装上，不需要单独 apt。装完 <code>lpinfo -m</code> 的输出就是它们在本机合并后的结果。</p>
+<p class="note">四个驱动都随 cupsprint 的依赖步骤装上，不需要单独 apt。装完 <code>lpinfo -m</code> 的输出就是它们在本机合并后的结果。</p>
 </div>
 
 <h2 id="s4"><span class="num">04</span>splix：SPL2 / SPLc 机型</h2>
@@ -190,8 +190,8 @@ sudo s2print add --list-drivers</code></pre>
 <ol>
   <li><b>先看是不是 driverless</b>：在 <a href="https://openprinting.github.io/printers/">driverless 库</a> 里搜到，说明这台机器自己有 IPP/AirPrint 能力——插网线或 Wi-Fi 就能被手机直连，不需要本项目的驱动环节。</li>
   <li><b>再查驱动</b>：在 <a href="https://openprinting.github.io/foomatic/printers/">Foomatic 旧机库</a> 搜型号，看有没有 PPD、支持等级是什么。等级 <code>Perfect</code> / <code>Mostly</code> 基本就是能打。</li>
-  <li><b>落到本机验证</b>：<code>sudo s2print explain "型号"</code>。它会在本机 8,000+ 条 PPD 里按精确型号 → 同系列 → 通用驱动逐级匹配，并把候选 PPD 打出来。</li>
-  <li><b>仍然无解</b>：如果是标签机这类本身就要求客户端发原始指令的机型（Zebra ZPL/EPL），用 <code>S2P_RAW_POLICY=raw</code> 建 raw 队列，由客户端自带驱动；如果是闭源主机渲染机型，见下一节。</li>
+  <li><b>落到本机验证</b>：<code>sudo cupsprint explain "型号"</code>。它会在本机 8,000+ 条 PPD 里按精确型号 → 同系列 → 通用驱动逐级匹配，并把候选 PPD 打出来。</li>
+  <li><b>仍然无解</b>：如果是标签机这类本身就要求客户端发原始指令的机型（Zebra ZPL/EPL），用 <code>CP_RAW_POLICY=raw</code> 建 raw 队列，由客户端自带驱动；如果是闭源主机渲染机型，见下一节。</li>
 </ol>
 </div>
 
@@ -214,10 +214,10 @@ sudo s2print add --list-drivers</code></pre>
 <h2 id="s8"><span class="num">08</span>说明</h2>
 <div class="card">
 <p>本文只做“去哪儿查、怎么在本机核”的索引，不复制在线数据库的完整内容——那个库有上万条、每月都在变，复制出来必然过期。链接与机型清单在 <b>2026-12-19</b> 核对过；若某条链接失效，从门户 <a href="https://www.openprinting.org/">www.openprinting.org</a> 的「Find Your Printer」重新进入即可。</p>
-<p>机型支持最终以<strong>本机 <code>lpinfo -m</code> 与 <code>s2print explain</code> 的输出</strong>为准：数据库说支持、但本机没装对应驱动，一样打不出来；反过来，数据库没收录的老机器，用同系列 PPD 也常常能出纸。</p>
+<p>机型支持最终以<strong>本机 <code>lpinfo -m</code> 与 <code>cupsprint explain</code> 的输出</strong>为准：数据库说支持、但本机没装对应驱动，一样打不出来；反过来，数据库没收录的老机器，用同系列 PPD 也常常能出纸。</p>
 </div>
 
-<footer>s2print 打印机兼容性与驱动清单 · 与设计文档同源维护 · 对外署名 hapsunnie</footer>
+<footer>cupsprint 打印机兼容性与驱动清单 · 与设计文档同源维护 · 对外署名 hapsunnie</footer>
 
 </div>
 </body>

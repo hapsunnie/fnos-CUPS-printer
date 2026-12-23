@@ -1,0 +1,8 @@
+[Unit]
+Description=cupsprint 队列健康巡检
+After=cups.service avahi-daemon.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/cupsprint/bin/cupsprint health
+TimeoutStartSec=120

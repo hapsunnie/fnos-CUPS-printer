@@ -1,10 +1,10 @@
 [Unit]
-Description=s2print 打印机热插拔重扫
+Description=cupsprint 打印机热插拔重扫
 After=cups.service
 StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 ExecStartPre=-/bin/sleep 3
-ExecStart=/usr/local/s2print/bin/s2print rescan
+ExecStart=/usr/local/cupsprint/bin/cupsprint rescan
 TimeoutStartSec=120

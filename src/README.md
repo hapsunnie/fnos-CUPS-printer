@@ -1,4 +1,4 @@
-# s2print 1.2.3
+# cupsprint 1.3.0
 
 把一台没有网口、也不会 AirPrint 的 USB 打印机，变成同一网段里 iPhone / Android
 可以直接点"打印"的网络打印机。
@@ -9,16 +9,16 @@ Bonjour 记录（`_ipp._tcp` + `_universal._sub` 子类型给 iOS，`_ipps._tcp`
 ## 安装
 
 ```bash
-sudo chmod +x s2print-1.2.3.run
-sudo ./s2print-1.2.3.run
+sudo chmod +x cupsprint-1.3.0.run
+sudo ./cupsprint-1.3.0.run
 ```
 
 安装完成后：
 
 ```bash
-s2print status     # 看队列与设备
-s2print doctor     # 出问题时全量诊断
-s2print test       # 打一张测试页
+cupsprint status     # 看队列与设备
+cupsprint doctor     # 出问题时全量诊断
+cupsprint test       # 打一张测试页
 ```
 
 ## 手机端
@@ -31,31 +31,31 @@ s2print test       # 打一张测试页
 
 | 命令 | 作用 |
 | --- | --- |
-| `s2print status` | 队列、驱动、作业数、设备 URI |
-| `s2print doctor` | 系统/端口/驱动选型/广播/cupsd 日志 一次看全 |
-| `s2print rescan` | 重新发现打印机并补建队列（插拔后一般自动触发） |
-| `s2print explain` | 只做选型推演，不建队列 |
-| `s2print add --uri <URI> --model <驱动>` | 手动建队列 / 指定驱动 |
-| `s2print del <队列>` | 删除队列 |
-| `s2print mdns` | 重发 Bonjour 广播 |
-| `s2print tls on\|off` | 开关 ipps://（Android 新版需要） |
-| `s2print restore-conf` | 恢复安装前的 CUPS 配置 |
-| `s2print uninstall` | 卸载（保留其它非本系统的队列） |
+| `cupsprint status` | 队列、驱动、作业数、设备 URI |
+| `cupsprint doctor` | 系统/端口/驱动选型/广播/cupsd 日志 一次看全 |
+| `cupsprint rescan` | 重新发现打印机并补建队列（插拔后一般自动触发） |
+| `cupsprint explain` | 只做选型推演，不建队列 |
+| `cupsprint add --uri <URI> --model <驱动>` | 手动建队列 / 指定驱动 |
+| `cupsprint del <队列>` | 删除队列 |
+| `cupsprint mdns` | 重发 Bonjour 广播 |
+| `cupsprint tls on\|off` | 开关 ipps://（Android 新版需要） |
+| `cupsprint restore-conf` | 恢复安装前的 CUPS 配置 |
+| `cupsprint uninstall` | 卸载（保留其它非本系统的队列） |
 
 ## 应用内页面
 
-装成 fnOS 应用后，桌面「网络打印」图标以应用内窗口打开同源页面 `/cgi/ThirdParty/s2print/index.cgi/`，
+装成 fnOS 应用后，桌面「网络打印」图标以应用内窗口打开同源页面 `/cgi/ThirdParty/cupsprint/index.cgi/`，
 列出所有队列、状态、作业数与 `ipp://` / `ipps://` 地址。页面不监听任何独立端口。
 
 ### 页面上的写操作
 
 页面本身从不执行命令。点按钮时 CGI 只把「动词 + 枚举参数」写成一个请求文件
-（`/var/lib/s2print/action/q/*.req`），由 root 侧的 `s2print-action.path` 触发
-`s2print action-drain` 执行，结果回写到 `result.tsv` 再显示在页面上。
-队列名必须在 `S2-` 前缀与字符白名单内、且存在于当前快照；驱动只能取自 `lpinfo -m`
-的实测枚举。请求超过 `S2P_ACTION_TTL` 秒即作废。
+（`/var/lib/cupsprint/action/q/*.req`），由 root 侧的 `cupsprint-action.path` 触发
+`cupsprint action-drain` 执行，结果回写到 `result.tsv` 再显示在页面上。
+队列名必须在 `CP-` 前缀与字符白名单内、且存在于当前快照；驱动只能取自 `lpinfo -m`
+的实测枚举。请求超过 `CP_ACTION_TTL` 秒即作废。
 
-`/etc/s2print/s2print.conf` 的 `S2P_WEB_ACTIONS` 决定开多少：
+`/etc/cupsprint/cupsprint.conf` 的 `CP_WEB_ACTIONS` 决定开多少：
 
 | 值 | 页面可用 |
 | --- | --- |
@@ -70,7 +70,7 @@ s2print test       # 打一张测试页
 `rescan / test / del / set-driver` 四个动词，参数逐项强校验。只想给家人开放"能打印"
 不想让他们动队列时，把它改成 `safe`。
 
-页面动作每次执行都会追加一行到 `/var/log/s2print/action.log`，含队列名、结果和发起方 IP
+页面动作每次执行都会追加一行到 `/var/log/cupsprint/action.log`，含队列名、结果和发起方 IP
 （拿不到账号，IP 是唯一可用的审计维度）。
 
 ### 换驱动
@@ -80,15 +80,15 @@ s2print test       # 打一张测试页
 不会重选——于是 raw 队列永远没有升级路径。页面上三个入口等价于：
 
 ```bash
-s2print set-driver <队列> auto              # 按当前设备信息重跑选型
-s2print set-driver <队列> model HL-2270DW   # 指定型号关键词, 必须唯一命中 lpinfo -m
-s2print set-driver <队列> raw               # 交回客户端驱动
+cupsprint set-driver <队列> auto              # 按当前设备信息重跑选型
+cupsprint set-driver <队列> model HL-2270DW   # 指定型号关键词, 必须唯一命中 lpinfo -m
+cupsprint set-driver <队列> raw               # 交回客户端驱动
 ```
 
 换完会自动重发 Bonjour（彩色/双面等能力取自 PPD）；失败会回退到原驱动。
 
 ```bash
-s2print ui-snapshot   # 手动刷新页面数据源 /var/lib/s2print/ui.tsv
+cupsprint ui-snapshot   # 手动刷新页面数据源 /var/lib/cupsprint/ui.tsv
 ```
 
 页面文件在 `ui/`（`config` 入口声明、`index.cgi` 渲染、`index.html` 模板、`images/` 图标），
@@ -98,12 +98,12 @@ s2print ui-snapshot   # 手动刷新页面数据源 /var/lib/s2print/ui.tsv
 
 | 路径 | 说明 |
 | --- | --- |
-| `/usr/local/s2print/bin/s2print` | 主程序（安装、诊断、运维全在这里） |
-| `/etc/s2print/s2print.conf` | 运行配置 |
-| `/etc/s2print/tls/` | ipps 自签证书 |
-| `/etc/cups/cupsd.conf` | 由 s2print 接管，安装时自动备份原文件 |
-| `/etc/avahi/services/s2print-*.service` | 每个队列的 Bonjour 广播记录 |
-| `/var/lib/s2print/` | 队列元数据、配置备份、安装记录 |
+| `/usr/local/cupsprint/bin/cupsprint` | 主程序（安装、诊断、运维全在这里） |
+| `/etc/cupsprint/cupsprint.conf` | 运行配置 |
+| `/etc/cupsprint/tls/` | ipps 自签证书 |
+| `/etc/cups/cupsd.conf` | 由 cupsprint 接管，安装时自动备份原文件 |
+| `/etc/avahi/services/cupsprint-*.service` | 每个队列的 Bonjour 广播记录 |
+| `/var/lib/cupsprint/` | 队列元数据、配置备份、安装记录 |
 
 ## 边界
 

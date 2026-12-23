@@ -61,14 +61,26 @@
 
 <header class="hero">
   <div class="kicker">Changelog</div>
-  <h1>s2print 版本变更记录</h1>
+  <h1>cupsprint 版本变更记录</h1>
   <p class="sub">把 USB 打印机变成 AirPrint / IPP 网络打印机。每一版都保留在 <code>dist/</code>，可随时用 <code>sha256sum -c</code> 复核。</p>
   <div class="meta">
-    <span class="chip">当前版本 <b>1.2.3</b></span>
+    <span class="chip">当前版本 <b>1.3.0</b></span>
     <span class="chip">产物 <b>.run + .fpk</b></span>
     <span class="chip">平台 <b>全平台 · x86_64 + arm64 · fnOS / Debian 12</b></span>
   </div>
 </header>
+
+<section>
+  <h2><span class="num">1.3.0</span>改名 cupsprint：从「S2 的打印插件」到通用 CUPS 打印服务</h2>
+  <p>这套东西从一开始就不是某块板子的附属功能：它只做一件事——把一台不会上网的 USB 打印机接到局域网里，变成 AirPrint / Mopria / IPP 打印机。名字里的硬件型号反而限制适用面，所以 1.3.0 把标识整体换掉，代码与配置结构不动，行为与已有队列能力完全延续。</p>
+  <ul>
+    <li><b>名字一次换干净</b>：应用标识、命令、安装路径、systemd 单元、udev 规则、Bonjour 服务名、CGI 入口、环境变量前缀统一换代——<code>s2print</code> → <code>cupsprint</code>、<code>S2P_*</code> → <code>CP_*</code>、队列前缀 <code>S2-</code> → <code>CP-</code>。落点：<code>/usr/local/cupsprint</code>、<code>/etc/cupsprint/cupsprint.conf</code>、<code>/var/lib/cupsprint</code>、<code>/var/log/cupsprint</code>。</li>
+    <li><b>单元与广播跟着改名</b>：<code>cupsprint.service</code>、<code>cupsprint-rescan.service</code>、<code>cupsprint-health.{service,timer}</code>、<code>cupsprint-action.{service,path}</code>、<code>99-cupsprint.rules</code>、<code>/etc/avahi/services/cupsprint-*.service</code>。</li>
+    <li><b>产物按新名重打并重新签名</b>：三个平台包与自解压包全部重出，算法 <code>RSA-SHA256</code>、证书 DER <code>e80b8ebd…</code>、有效期不变；<code>app.tgz</code> 仍 19 个文件 / 26 条目，三包逐文件 SHA256 零差异。</li>
+    <li><b>升级须知</b>：旧版本与本版是两套独立单元与广播文件，不保留旧名软链；升级先在应用中心卸载旧版，再装本版。</li>
+  </ul>
+  <p style="color:var(--ink3);font-size:14px">验证边界：改名后三个包在构建机完成平台行 / 载荷指纹 / <code>checksums.json</code> 复核 / CR 断言，<code>.run --self-test</code> 报 12 个文件全部匹配、11 个脚本 <code>bash -n</code> 全过；端到端出纸结论沿用 1.2.x 的真机结果。</p>
+</section>
 
 <section>
   <h2><span class="num">1.2.3</span>全平台打包（x86_64 + arm64）</h2>
@@ -131,11 +143,15 @@
 
 <section>
   <h2><span class="num">★</span>产物清单（同版本双形态）</h2>
-  <p><code>.fpk</code> 与 <code>.run</code> 是同一套运行载荷的两种送达方式：<code>.fpk</code> 多带 <code>ui/</code> 页面四文件与桌面入口，安装回调复制到 <code>/usr/local/s2print</code> 后执行同一段安装逻辑，落点、托管文件、备份位置、systemd 单元完全一致，可互相覆盖。<b>升级页面必须走 <code>.fpk</code>——<code>.run</code> 不含 <code>ui/</code>。</b></p>
+  <p><code>.fpk</code> 与 <code>.run</code> 是同一套运行载荷的两种送达方式：<code>.fpk</code> 多带 <code>ui/</code> 页面四文件与桌面入口，安装回调复制到 <code>/usr/local/cupsprint</code> 后执行同一段安装逻辑，落点、托管文件、备份位置、systemd 单元完全一致，可互相覆盖。<b>升级页面必须走 <code>.fpk</code>——<code>.run</code> 不含 <code>ui/</code>。</b></p>
   <div class="tbl">
     <table>
       <thead><tr><th style="width:88px">版本</th><th style="width:150px">产物</th><th style="width:110px">大小</th><th>SHA256</th></tr></thead>
       <tbody>
+        <tr><td>1.3.0</td><td><code>.run</code></td><td>76,015 B</td><td class="hash">8c1ff69904ade73848a9497bcf8aef34f62e7cbf7ccf512f444ecb0e41b66d3f</td></tr>
+        <tr><td>1.3.0</td><td><code>-all.fpk</code> 签名</td><td>53,688 B</td><td class="hash">97fc59aa485ef3bcdd632a0770bb2f8d31033b45b9415c29da0ea60c0dc6498f</td></tr>
+        <tr><td>1.3.0</td><td><code>-x86.fpk</code> 签名</td><td>53,698 B</td><td class="hash">eb9da6d5e00841f4f85ceeb892e74a824fecc8e9d7d318cf72a5b9e3c9070844</td></tr>
+        <tr><td>1.3.0</td><td><code>-arm.fpk</code> 签名</td><td>53,689 B</td><td class="hash">893c2b7ee10283e1b7156f661b5bff8c4ddb05e9dccf9d788ce700ec5e10c033</td></tr>
         <tr><td>1.2.3</td><td><code>.run</code></td><td>75,830 B</td><td class="hash">a08b5c53bba12ff47943a808f495ec8c8720d705b7aa54efa8b2a50504fe890c</td></tr>
         <tr><td>1.2.3</td><td><code>-all.fpk</code> 签名</td><td>53,671 B</td><td class="hash">99c2c0d11fcec92d4571111bc0ae8197d88dd9742b8589dfe78c4be7c2cc7672</td></tr>
         <tr><td>1.2.3</td><td><code>-x86.fpk</code> 签名</td><td>53,676 B</td><td class="hash">7762d29a46c599cd0fae63f0a3b292e4eed4cbc9796c7568fd7096b6a8093dc3</td></tr>

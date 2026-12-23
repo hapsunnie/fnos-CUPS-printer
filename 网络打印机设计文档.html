@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>s2print 1.2.3 · CUPS 网络打印网关设计文档</title>
+<title>cupsprint 1.3.0 · CUPS 网络打印网关设计文档</title>
 <style>
   :root{
     --bg:#f6f7f9; --panel:#ffffff; --ink:#16181d; --ink2:#4a5058; --ink3:#79818c;
@@ -104,14 +104,14 @@
 <div class="wrap">
 
 <header class="hero">
-  <div class="kicker">s2print · design document</div>
+  <div class="kicker">cupsprint · design document</div>
   <h1>把 USB 打印机变成手机可直连的<br>AirPrint / Mopria 网络打印机</h1>
   <p class="sub">面向 fnOS（Debian 12 bookworm）/ x86_64 与 arm64 的 CUPS 打印网关：一条命令安装，局域网内 iPhone 与 Android 在系统打印面板里直接看见、直接出纸。</p>
   <div class="meta">
-    <span class="chip">版本 <b>1.2.3</b></span>
+    <span class="chip">版本 <b>1.3.0</b></span>
     <span class="chip">目标平台 <b>Debian 12 / x86_64 + arm64</b></span>
     <span class="chip">依赖 <b>CUPS 2.4 · Avahi · cups-filters</b></span>
-    <span class="chip">交付物 <b>s2print-1.2.3-{all,x86,arm}.fpk</b></span>
+    <span class="chip">交付物 <b>cupsprint-1.3.0-{all,x86,arm}.fpk</b></span>
     <span class="chip">签名 <b>RSA-SHA256 · 开发者证书</b></span>
   </div>
 </header>
@@ -139,15 +139,15 @@
   <h3>目标</h3>
   <ul>
     <li><b>零配置出纸</b>：安装完成、打印机插上 USB，局域网内 iOS / Android 的系统打印面板里自动出现该打印机，选纸、选份数、出纸全过程不装 App。</li>
-    <li><b>只动自己的东西</b>：写入范围限定在 <code>/usr/local/s2print</code>、<code>/etc/s2print</code>、<code>/etc/cups</code>（写前备份）、<code>/etc/avahi/services/s2print-*</code>、<code>/var/lib/s2print</code>、<code>/var/log/s2print</code> 与 <code>/etc/systemd/system</code> 下四个自有单元、<code>/etc/udev/rules.d/99-s2print.rules</code>。用户数据盘（<code>/vol1</code>、<code>/vol3</code> 等）与 eMMC 之外的任何分区一律不碰。</li>
+    <li><b>只动自己的东西</b>：写入范围限定在 <code>/usr/local/cupsprint</code>、<code>/etc/cupsprint</code>、<code>/etc/cups</code>（写前备份）、<code>/etc/avahi/services/cupsprint-*</code>、<code>/var/lib/cupsprint</code>、<code>/var/log/cupsprint</code> 与 <code>/etc/systemd/system</code> 下四个自有单元、<code>/etc/udev/rules.d/99-cupsprint.rules</code>。用户数据盘（<code>/vol1</code>、<code>/vol3</code> 等）与 eMMC 之外的任何分区一律不碰。</li>
     <li><b>可回滚</b>：任意时刻能还原 CUPS 原始配置（<code>restore-conf</code>），卸载支持保留/清除两档（<code>uninstall</code> / <code>uninstall --purge</code>）。</li>
     <li><b>不造轮子</b>：打印链路全部复用 CUPS 官方组件（<code>cupsd</code> + <code>cups-filters</code> 的 <code>urftopdf</code> + foomatic/gutenprint/brlaser/splix 驱动），本项目只负责“发现设备 → 选对驱动 → 建队列 → 正确广播 → 自愈巡检”这段胶水。</li>
-    <li><b>可诊断</b>：每条决策（为什么选这个驱动、为什么这个型号没有驱动）都能用 <code>s2print explain</code> 复现，不留“莫名其妙打出乱码”的黑盒。</li>
+    <li><b>可诊断</b>：每条决策（为什么选这个驱动、为什么这个型号没有驱动）都能用 <code>cupsprint explain</code> 复现，不留“莫名其妙打出乱码”的黑盒。</li>
   </ul>
   <h3>约束</h3>
   <ul>
     <li>运行平台是 <b>Debian 12 bookworm、x86_64 与 arm64</b>（fnOS 基础）。载荷无编译产物，两种架构共用同一份 <code>app.tgz</code>，架构差异只体现在驱动由设备自身 <code>apt</code> 安装；安装预检对这两种架构均判为受支持，其它架构告警不阻断。</li>
-    <li>必须能在<b>没有 systemd 的裁剪环境</b>里做配置级联调；<code>s2print status / doctor / explain</code> 在不依赖 systemd 时也要给结论。</li>
+    <li>必须能在<b>没有 systemd 的裁剪环境</b>里做配置级联调；<code>cupsprint status / doctor / explain</code> 在不依赖 systemd 时也要给结论。</li>
     <li>iOS 的 AirPrint 只认一套固定的 DNS-SD 记录组合；Android 的 Mopria 认另一套。两套<b>必须由同一份记录同时满足</b>，且<b>同一队列全网只能有一条广播源</b>——这是全篇最关键的设计约束，见第 3 节。</li>
   </ul>
 </div>
@@ -155,7 +155,7 @@
 <h2 id="s2"><span class="num">02</span>系统架构与数据流</h2>
 <div class="card">
   <figure>
-    <svg viewBox="0 0 980 430" role="img" aria-label="s2print 架构图">
+    <svg viewBox="0 0 980 430" role="img" aria-label="cupsprint 架构图">
       <defs>
         <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
           <path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/>
@@ -208,19 +208,19 @@
       <line class="svg-line" x1="750" y1="124" x2="806" y2="124" marker-end="url(#ar)"/>
       <text class="svg-ink2" x="756" y="112">后端</text>
 
-      <!-- s2print -->
+      <!-- cupsprint -->
       <rect class="svg-box" x="540" y="296" width="422" height="104" rx="12" stroke-dasharray="4 4"/>
-      <text class="svg-ink" x="558" y="324">s2print（本项目）</text>
+      <text class="svg-ink" x="558" y="324">cupsprint（本项目）</text>
       <text class="svg-ink2" x="558" y="346">boot / rescan / health：发现设备 → 选驱动 → 建队列 → 写广播 → 巡检</text>
       <text class="svg-ink2" x="558" y="366">systemd oneshot + udev 触发 + 5 分钟定时器</text>
-      <text class="svg-ink2" x="558" y="386">/usr/local/s2print/bin · /etc/s2print · /var/lib/s2print</text>
+      <text class="svg-ink2" x="558" y="386">/usr/local/cupsprint/bin · /etc/cupsprint · /var/lib/cupsprint</text>
 
       <line class="svg-line" x1="650" y1="296" x2="650" y2="260" marker-end="url(#ar)"/>
       <line class="svg-line" x1="700" y1="296" x2="700" y2="240" marker-end="url(#ar)" stroke-dasharray="4 3"/>
       <text class="svg-ink2" x="660" y="284">lpadmin</text>
       <text class="svg-ink2" x="708" y="288">写 .service</text>
     </svg>
-    <figcaption>打印数据走实线方向的 IPP；虚线是 s2print 自己的编排路径——它只在“配置”阶段介入，不参与作业渲染。</figcaption>
+    <figcaption>打印数据走实线方向的 IPP；虚线是 cupsprint 自己的编排路径——它只在“配置”阶段介入，不参与作业渲染。</figcaption>
   </figure>
 
   <h3>三个运行态组件</h3>
@@ -230,15 +230,15 @@
       <tbody>
         <tr><td><code>cupsd</code></td><td>系统 <code>cups.service</code></td><td>IPP 服务端、队列与作业管理、把 <code>image/urf</code>/PDF/图片渲染成打印机语言</td></tr>
         <tr><td><code>avahi-daemon</code></td><td>系统服务</td><td>读取 <code>/etc/avahi/services/*.service</code>，在局域网广播 DNS-SD 记录</td></tr>
-        <tr><td><code>s2print</code></td><td><code>s2print.service</code>（开机）、<code>s2print-rescan.service</code>（USB 热插拔）、<code>s2print-health.timer</code>（每 5 分钟）</td><td>发现 → 选驱动 → 建/修队列 → 生成广播 → 健康巡检</td></tr>
+        <tr><td><code>cupsprint</code></td><td><code>cupsprint.service</code>（开机）、<code>cupsprint-rescan.service</code>（USB 热插拔）、<code>cupsprint-health.timer</code>（每 5 分钟）</td><td>发现 → 选驱动 → 建/修队列 → 生成广播 → 健康巡检</td></tr>
       </tbody>
     </table>
   </div>
 
   <h3>一次打印的完整链路</h3>
   <ol>
-    <li>手机在 mDNS 里发现 <code>_ipp._tcp</code> 服务，读到 <code>rp=printers/S2-HP-LaserJet_1020</code>、<code>URF=DM3</code>、<code>pdl=…,image/urf</code>，判定“这台能打”。</li>
-    <li>手机向 <code>ipp://&lt;主机&gt;:631/printers/S2-…</code> 提交作业，MIME 类型通常是 <code>image/urf</code>（AirPrint 的压缩光栅格式）。</li>
+    <li>手机在 mDNS 里发现 <code>_ipp._tcp</code> 服务，读到 <code>rp=printers/CP-HP-LaserJet_1020</code>、<code>URF=DM3</code>、<code>pdl=…,image/urf</code>，判定“这台能打”。</li>
+    <li>手机向 <code>ipp://&lt;主机&gt;:631/printers/CP-…</code> 提交作业，MIME 类型通常是 <code>image/urf</code>（AirPrint 的压缩光栅格式）。</li>
     <li><code>cupsd</code> 用 <code>urftopdf</code> 把它转成 PDF。</li>
     <li>PDF 交给该队列 PPD 里的过滤链（如 <code>foo2zjs</code>、<code>brlaser</code>、gutenprint），转成打印机原生语言。</li>
     <li>经 <code>usb://</code> 或 <code>ipp://</code> 后端写到打印机，出纸。</li>
@@ -249,11 +249,11 @@
 <h2 id="s3"><span class="num">03</span>协议面：让手机“看见”与“打得出”</h2>
 <div class="card">
   <h3>为什么必须关掉 cupsd 自带的 Bonjour</h3>
-  <p>CUPS 自己会用 <code>Browsing On</code> 注册一份 <code>_ipp._tcp</code> 记录。它注册的记录缺 <code>URF</code>、缺 <code>ty</code>、缺 <code>pdl</code> 里的 <code>image/urf</code>，字段名也与 Mopria 期望的略有出入。如果同时再放一份手写的 <code>/etc/avahi/services/s2print-*.service</code>，同一队列就在局域网里出现<b>两条同名不同内容的 DNS-SD 记录</b>；手机会随机挑一条解析，命中 CUPS 那条时就表现为“看到打印机但打不出来”或“看不到”。</p>
+  <p>CUPS 自己会用 <code>Browsing On</code> 注册一份 <code>_ipp._tcp</code> 记录。它注册的记录缺 <code>URF</code>、缺 <code>ty</code>、缺 <code>pdl</code> 里的 <code>image/urf</code>，字段名也与 Mopria 期望的略有出入。如果同时再放一份手写的 <code>/etc/avahi/services/cupsprint-*.service</code>，同一队列就在局域网里出现<b>两条同名不同内容的 DNS-SD 记录</b>；手机会随机挑一条解析，命中 CUPS 那条时就表现为“看到打印机但打不出来”或“看不到”。</p>
   <p>因此本方案把广播权收归一处：</p>
   <pre><code>Browsing Off
 BrowseLocalProtocols none</code></pre>
-  <p>所有对外记录由 <code>/etc/avahi/services/s2print-&lt;队列&gt;.service</code> 独占，一份队列一份文件，内容由 <code>emit_service()</code> 按 PPD 属性生成。</p>
+  <p>所有对外记录由 <code>/etc/avahi/services/cupsprint-&lt;队列&gt;.service</code> 独占，一份队列一份文件，内容由 <code>emit_service()</code> 按 PPD 属性生成。</p>
 
   <h3>一条队列实际广播的记录</h3>
   <div class="tbl">
@@ -261,17 +261,17 @@ BrowseLocalProtocols none</code></pre>
       <thead><tr><th>记录</th><th>示例值</th><th>作用</th></tr></thead>
       <tbody>
         <tr><td><code>type</code> / <code>subtype</code></td><td><code>_ipp._tcp</code> / <code>_universal._sub._ipp._tcp</code></td><td>后者是 AirPrint 的“通用打印”子类型，iOS 只认这个子类型下的条目</td></tr>
-        <tr><td><code>rp</code></td><td><code>printers/S2-HP-LaserJet_1020</code></td><td>IPP 资源路径，直接拼在 <code>ipp://host:631/</code> 之后</td></tr>
+        <tr><td><code>rp</code></td><td><code>printers/CP-HP-LaserJet_1020</code></td><td>IPP 资源路径，直接拼在 <code>ipp://host:631/</code> 之后</td></tr>
         <tr><td><code>ty</code> / <code>product</code></td><td><code>HP LaserJet 1020</code></td><td>手机打印面板里显示的机型名，取自 PPD 的 NickName 并去掉驱动后缀</td></tr>
         <tr><td><code>pdl</code></td><td><code>application/pdf,application/postscript,image/jpeg,image/png,image/urf,image/pwg-raster</code></td><td>声明可接受的格式；Mopria 靠它决定能否直连</td></tr>
         <tr><td><code>URF</code></td><td><code>DM3</code></td><td>AirPrint 光栅能力位，配合 <code>urftopdf</code> 才能吃下 iOS 作业</td></tr>
         <tr><td><code>Color</code> / <code>Duplex</code> / <code>Copies</code> / <code>Collate</code></td><td><code>F</code> / <code>T</code></td><td>从 PPD 的 <code>ColorDevice</code>、<code>Duplex</code> 推断，手机据此决定是否显示“双面”“彩色”开关</td></tr>
         <tr><td><code>mopria-certified</code></td><td><code>1.3</code></td><td>声明 Mopria 兼容等级，Android 侧识别更稳</td></tr>
-        <tr><td><code>UUID</code></td><td>由 <code>md5("s2print:&lt;队列&gt;:&lt;machine-id&gt;")</code> 派生</td><td>同机同队列恒定，手机端不会因为重启产生重复条目</td></tr>
+        <tr><td><code>UUID</code></td><td>由 <code>md5("cupsprint:&lt;队列&gt;:&lt;machine-id&gt;")</code> 派生</td><td>同机同队列恒定，手机端不会因为重启产生重复条目</td></tr>
       </tbody>
     </table>
   </div>
-  <div class="note">TLS 打开时（<code>s2print tls on</code>）会额外广播一条 <code>_ipps._tcp</code>，使用 6310 之外的同一 IPP 端点与自签证书。新版 Android 更依赖 <code>_ipps</code>，但自签证书不在系统信任链内，部分机型会拒绝——这条是<b>可选增强，不是默认路径</b>。</div>
+  <div class="note">TLS 打开时（<code>cupsprint tls on</code>）会额外广播一条 <code>_ipps._tcp</code>，使用 6310 之外的同一 IPP 端点与自签证书。新版 Android 更依赖 <code>_ipps</code>，但自签证书不在系统信任链内，部分机型会拒绝——这条是<b>可选增强，不是默认路径</b>。</div>
 
   <h3>网络访问控制</h3>
   <pre><code>&lt;Location /&gt;
@@ -286,18 +286,18 @@ BrowseLocalProtocols none</code></pre>
   <p>普通打印只对同网段开放（<code>@LOCAL</code>）；管理操作要求 <code>@SYSTEM</code> 组成员——本方案在 <code>cups-files.conf</code> 里把 <code>SystemGroup</code> 设为 <code>lpadmin root</code>，让 root 与 lpadmin 组都能管理。</p>
   <p>另外 <code>cupsd.conf</code> 显式保留了本机域套接字监听：</p>
   <pre><code>Listen /run/cups/cups.sock</code></pre>
-  <p>只监听 TCP 时，本机 <code>lpadmin</code> 拿不到进程凭证，管理操作一律被判 Unauthorized；有空域套接字后，root 直接以本地身份通过，这也是 <code>s2print add/del</code> 能在 cron、udev 这类无会话环境里正常工作的前提。</p>
+  <p>只监听 TCP 时，本机 <code>lpadmin</code> 拿不到进程凭证，管理操作一律被判 Unauthorized；有空域套接字后，root 直接以本地身份通过，这也是 <code>cupsprint add/del</code> 能在 cron、udev 这类无会话环境里正常工作的前提。</p>
 </div>
 
 <h2 id="s4"><span class="num">04</span>设备发现与驱动选型矩阵</h2>
 <div class="card">
   <h3>发现：三条来源，按可信度排序</h3>
   <ol>
-    <li><b>IPP-over-USB</b>（<code>ipp-usb</code>）：USB 打印机若支持 IPP 协议，会暴露一个本地 IPP 端点，能力最全、驱动问题最少 → 队列名 <code>S2-IPPUSB-nn</code>。</li>
-    <li><b>USB 直连</b>：<code>lpinfo -v</code> 报出的 <code>usb://厂商/型号</code>，配合 IEEE-1284 设备 ID（<code>MFG:</code> / <code>MDL:</code> / <code>CMD:</code>）判定机型 → 队列名 <code>S2-&lt;MFG&gt;-&lt;MDL&gt;</code>。</li>
-    <li><b>网络打印机</b>（可选，<code>S2P_INCLUDE_NETWORK=yes</code>）：局域网内已有 IPP 设备，作为补充 → 队列名 <code>S2-NET-nn</code>。</li>
+    <li><b>IPP-over-USB</b>（<code>ipp-usb</code>）：USB 打印机若支持 IPP 协议，会暴露一个本地 IPP 端点，能力最全、驱动问题最少 → 队列名 <code>CP-IPPUSB-nn</code>。</li>
+    <li><b>USB 直连</b>：<code>lpinfo -v</code> 报出的 <code>usb://厂商/型号</code>，配合 IEEE-1284 设备 ID（<code>MFG:</code> / <code>MDL:</code> / <code>CMD:</code>）判定机型 → 队列名 <code>CP-&lt;MFG&gt;-&lt;MDL&gt;</code>。</li>
+    <li><b>网络打印机</b>（可选，<code>CP_INCLUDE_NETWORK=yes</code>）：局域网内已有 IPP 设备，作为补充 → 队列名 <code>CP-NET-nn</code>。</li>
   </ol>
-  <p>队列名做 sanitize：非字母数字转 <code>_</code>、长度截断到 48 字符、统一加 <code>S2-</code> 前缀，保证 IPP 路径与 avahi 文件名都合法。</p>
+  <p>队列名做 sanitize：非字母数字转 <code>_</code>、长度截断到 48 字符、统一加 <code>CP-</code> 前缀，保证 IPP 路径与 avahi 文件名都合法。</p>
 
   <h3>选型：四级阶梯，绝不“随便挑一个”</h3>
   <div class="tbl">
@@ -342,46 +342,46 @@ BrowseLocalProtocols none</code></pre>
   <div class="grid g2">
     <div>
       <h3>程序与配置（安装后）</h3>
-      <pre><code>/usr/local/s2print/
-├── bin/s2print              # 主程序（单文件 bash）
-├── etc/s2print.conf         # 出厂配置模板
+      <pre><code>/usr/local/cupsprint/
+├── bin/cupsprint              # 主程序（单文件 bash）
+├── etc/cupsprint.conf         # 出厂配置模板
 ├── etc/cupsd.conf           # CUPS 主配置（托管）
 ├── etc/cups-files.conf      # CUPS 运行参数（托管）
 ├── etc/cupsd.conf.factory   # 出厂态副本，供 restore-conf
 ├── systemd/                 # 四个单元
-├── udev/99-s2print.rules    # USB 热插拔触发
+├── udev/99-cupsprint.rules    # USB 热插拔触发
 ├── ui/                      # 应用内页面：config 入口声明 / index.cgi / index.html / images
 └── README.md
 
-/etc/s2print/
-├── s2print.conf             # 运行期配置（装机后以此为准）
+/etc/cupsprint/
+├── cupsprint.conf             # 运行期配置（装机后以此为准）
 └── tls/                     # 可选自签证书
 
-/var/lib/s2print/
+/var/lib/cupsprint/
 ├── backup/&lt;时间戳&gt;/         # 原 CUPS 配置备份
 ├── conf-backup-path         # 首次备份路径指针
 └── installed                # 版本与安装时间
 
-/var/log/s2print/            # 运行日志</code></pre>
+/var/log/cupsprint/            # 运行日志</code></pre>
     </div>
     <div>
       <h3>运行期配置项</h3>
       <dl class="kv" style="margin:0">
-        <dt>S2P_QUEUE_PREFIX</dt><dd>队列前缀，默认 <code>S2</code></dd>
-        <dt>S2P_INCLUDE_NETWORK</dt><dd>是否同时纳管局域网 IPP 打印机，默认 <code>no</code></dd>
-        <dt>S2P_ENABLE_IPPUSB</dt><dd>是否优先使用 IPP-over-USB，默认 <code>yes</code></dd>
-        <dt>S2P_ENABLE_TLS</dt><dd><code>auto</code> / <code>on</code> / <code>off</code>，决定是否额外广播 <code>_ipps._tcp</code></dd>
-        <dt>S2P_MDNS_MODE</dt><dd><code>all</code>（全部队列广播）/ <code>primary</code>（只广播第一条）/ <code>off</code></dd>
-        <dt>S2P_AUTO_PROVISION</dt><dd>热插拔是否自动建队列</dd>
-        <dt>S2P_RAW_POLICY</dt><dd>无驱动时的处置：<code>raw</code> / <code>skip</code></dd>
-        <dt>S2P_URF</dt><dd>AirPrint 光栅能力位，默认 <code>DM3</code></dd>
-        <dt>S2P_HEALTH_CANCEL_STUCK</dt><dd>巡检是否清理卡死作业</dd>
-        <dt>S2P_STUCK_MINUTES</dt><dd>作业停留多久算卡死，默认 30 分钟</dd>
-        <dt>S2P_ADVERTISE_ALL</dt><dd>只广播 <code>S2-</code> 自有队列 / 广播全部队列</dd>
+        <dt>CP_QUEUE_PREFIX</dt><dd>队列前缀，默认 <code>S2</code></dd>
+        <dt>CP_INCLUDE_NETWORK</dt><dd>是否同时纳管局域网 IPP 打印机，默认 <code>no</code></dd>
+        <dt>CP_ENABLE_IPPUSB</dt><dd>是否优先使用 IPP-over-USB，默认 <code>yes</code></dd>
+        <dt>CP_ENABLE_TLS</dt><dd><code>auto</code> / <code>on</code> / <code>off</code>，决定是否额外广播 <code>_ipps._tcp</code></dd>
+        <dt>CP_MDNS_MODE</dt><dd><code>all</code>（全部队列广播）/ <code>primary</code>（只广播第一条）/ <code>off</code></dd>
+        <dt>CP_AUTO_PROVISION</dt><dd>热插拔是否自动建队列</dd>
+        <dt>CP_RAW_POLICY</dt><dd>无驱动时的处置：<code>raw</code> / <code>skip</code></dd>
+        <dt>CP_URF</dt><dd>AirPrint 光栅能力位，默认 <code>DM3</code></dd>
+        <dt>CP_HEALTH_CANCEL_STUCK</dt><dd>巡检是否清理卡死作业</dd>
+        <dt>CP_STUCK_MINUTES</dt><dd>作业停留多久算卡死，默认 30 分钟</dd>
+        <dt>CP_ADVERTISE_ALL</dt><dd>只广播 <code>CP-</code> 自有队列 / 广播全部队列</dd>
       </dl>
     </div>
   </div>
-  <p style="margin-top:16px">所有托管文件都在开头写明“由 s2print 管理，手改会被覆盖”，并在安装时保留一份出厂态。要长期改行为，改 <code>/etc/s2print/s2print.conf</code> 而不是改脚本。</p>
+  <p style="margin-top:16px">所有托管文件都在开头写明“由 cupsprint 管理，手改会被覆盖”，并在安装时保留一份出厂态。要长期改行为，改 <code>/etc/cupsprint/cupsprint.conf</code> 而不是改脚本。</p>
 </div>
 
 <h2 id="s-ui"><span class="num">06</span>应用内页面</h2>
@@ -391,7 +391,7 @@ BrowseLocalProtocols none</code></pre>
   <p style="color:var(--ink3);font-size:14px">安装形态为 <code>.fpk</code> 时才有桌面入口；<code>.run</code> 形态同样会写状态快照，只是没有 fnOS 桌面去挂载这个页面。</p>
 
   <h3>为什么不做独立端口的 Web 界面</h3>
-  <p>另起一个 HTTP 服务监听 8099 这类端口，会把“看一眼打印机”变成三个新问题：多开一个常驻进程、多一处要鉴权暴露在局域网的入口、以及 fnOS 用 HTTPS 域名访问时 iframe 内嵌 HTTP 造成的混合内容空白。这套页面走的是 fnOS 自己的 Web 服务：入口声明在 <code>ui/config</code>，<b>不声明 <code>port</code></b>、<code>url</code> 指向同源 CGI 路径 <code>/cgi/ThirdParty/s2print/index.cgi/</code>，页面与 fnOS 管理界面同源，HTTP 与 HTTPS 域名下都成立，随 fnOS 的登录态一起鉴权。</p>
+  <p>另起一个 HTTP 服务监听 8099 这类端口，会把“看一眼打印机”变成三个新问题：多开一个常驻进程、多一处要鉴权暴露在局域网的入口、以及 fnOS 用 HTTPS 域名访问时 iframe 内嵌 HTTP 造成的混合内容空白。这套页面走的是 fnOS 自己的 Web 服务：入口声明在 <code>ui/config</code>，<b>不声明 <code>port</code></b>、<code>url</code> 指向同源 CGI 路径 <code>/cgi/ThirdParty/cupsprint/index.cgi/</code>，页面与 fnOS 管理界面同源，HTTP 与 HTTPS 域名下都成立，随 fnOS 的登录态一起鉴权。</p>
 
   <h3>入口声明的四条硬要求</h3>
   <div class="tbl">
@@ -405,42 +405,42 @@ BrowseLocalProtocols none</code></pre>
       </tbody>
     </table>
   </div>
-  <p style="margin-top:12px">这四条不是踩出来的经验值，而是照 fnOS 官方 <code>fnpack create</code> 自带模板与开发者指南逐条对齐的口径。本应用的 <code>cmd/main</code> 三个动词都只做“探活 + 转调”：<code>start</code> 确认 <code>cupsd</code> 在跑并补一次 <code>s2print boot</code>，<code>stop</code> 刻意空转（<code>cupsd</code> 是系统服务，不由应用开关关闭），<code>status</code> 以 <code>cups</code> 是否 active 决定退出码。</p>
+  <p style="margin-top:12px">这四条不是踩出来的经验值，而是照 fnOS 官方 <code>fnpack create</code> 自带模板与开发者指南逐条对齐的口径。本应用的 <code>cmd/main</code> 三个动词都只做“探活 + 转调”：<code>start</code> 确认 <code>cupsd</code> 在跑并补一次 <code>cupsprint boot</code>，<code>stop</code> 刻意空转（<code>cupsd</code> 是系统服务，不由应用开关关闭），<code>status</code> 以 <code>cups</code> 是否 active 决定退出码。</p>
 
   <h3>数据链路</h3>
   <pre><code>root 侧采集                     只读快照                     页面渲染
-s2print ui-snapshot   ──►  /var/lib/s2print/ui.tsv  ──►  ui/index.cgi  ──►  ui/index.html</code></pre>
-  <p>CGI 只做两件事：快照超过 45 秒就尝试调一次 <code>s2print ui-snapshot</code>（无权限就沿用过期的），然后把 TSV 逐行拼进页面模板。所有动态字段都过 HTML 转义；CGI 里不拼接任何 shell 命令。页面上的按钮<b>不会</b>把参数交给 shell 执行——它只把「动词 + 枚举参数」写入一个请求文件，真正的执行发生在 root 侧的独立单元里（见下方「写操作边界」）。</p>
+cupsprint ui-snapshot   ──►  /var/lib/cupsprint/ui.tsv  ──►  ui/index.cgi  ──►  ui/index.html</code></pre>
+  <p>CGI 只做两件事：快照超过 45 秒就尝试调一次 <code>cupsprint ui-snapshot</code>（无权限就沿用过期的），然后把 TSV 逐行拼进页面模板。所有动态字段都过 HTML 转义；CGI 里不拼接任何 shell 命令。页面上的按钮<b>不会</b>把参数交给 shell 执行——它只把「动词 + 枚举参数」写入一个请求文件，真正的执行发生在 root 侧的独立单元里（见下方「写操作边界」）。</p>
   <div class="tbl">
     <table>
       <thead><tr><th style="width:170px">刷新时机</th><th>触发者</th><th>说明</th></tr></thead>
       <tbody>
-        <tr><td>安装完成</td><td><code>install_callback</code> → <code>s2print __install</code></td><td>装完立即有内容，不用等定时器</td></tr>
-        <tr><td>插拔 / 重扫</td><td><code>udev</code> → <code>s2print-rescan.service</code></td><td>新打印机插上后页面自动出现</td></tr>
-        <tr><td>每 5 分钟</td><td><code>s2print-health.timer</code></td><td>巡检顺带刷新状态、作业数</td></tr>
+        <tr><td>安装完成</td><td><code>install_callback</code> → <code>cupsprint __install</code></td><td>装完立即有内容，不用等定时器</td></tr>
+        <tr><td>插拔 / 重扫</td><td><code>udev</code> → <code>cupsprint-rescan.service</code></td><td>新打印机插上后页面自动出现</td></tr>
+        <tr><td>每 5 分钟</td><td><code>cupsprint-health.timer</code></td><td>巡检顺带刷新状态、作业数</td></tr>
         <tr><td>页面每 45 秒</td><td>页面自身定时重载</td><td>停留时状态不会越看越旧；有动作在飞时自动降到 3 秒，见下方「结果回显的时序」</td></tr>
-        <tr><td>手动</td><td><code>sudo s2print ui-snapshot</code> 或页面右上「刷新」</td><td>排障时立即取新</td></tr>
+        <tr><td>手动</td><td><code>sudo cupsprint ui-snapshot</code> 或页面右上「刷新」</td><td>排障时立即取新</td></tr>
       </tbody>
     </table>
   </div>
 
   <h3>写操作边界</h3>
-  <p>页面能做的事被刻意收窄成四个动词：<code>rescan</code>（重新扫描并补建队列）、<code>test</code>（打印测试页）、<code>del</code>（删除队列）、<code>set-driver</code>（换驱动）。建队列（尤其手动指定 URI/PPD）、开关 TLS 这类动作<b>永远不在页面上</b>——它们要么是 udev 已经自动完成的重复劳动，要么属于“修”而不是“管”，留在 <code>s2print add</code> / <code>s2print tls</code>。</p>
+  <p>页面能做的事被刻意收窄成四个动词：<code>rescan</code>（重新扫描并补建队列）、<code>test</code>（打印测试页）、<code>del</code>（删除队列）、<code>set-driver</code>（换驱动）。建队列（尤其手动指定 URI/PPD）、开关 TLS 这类动作<b>永远不在页面上</b>——它们要么是 udev 已经自动完成的重复劳动，要么属于“修”而不是“管”，留在 <code>cupsprint add</code> / <code>cupsprint tls</code>。</p>
 
-  <p>关键设计：<b>页面进程从不执行命令</b>。点按钮时 CGI 只做校验，然后往 <code>/var/lib/s2print/action/q/</code> 写一个请求文件；由 root 侧的 <code>s2print-action.path</code> 单元监视该目录，触发 <code>s2print action-drain</code> 按白名单执行，结果写入 <code>result.tsv</code> 再回显到页面。页面的权限只有“往一个 0733 目录里丢文本文件”，一行命令都执行不了。</p>
+  <p>关键设计：<b>页面进程从不执行命令</b>。点按钮时 CGI 只做校验，然后往 <code>/var/lib/cupsprint/action/q/</code> 写一个请求文件；由 root 侧的 <code>cupsprint-action.path</code> 单元监视该目录，触发 <code>cupsprint action-drain</code> 按白名单执行，结果写入 <code>result.tsv</code> 再回显到页面。页面的权限只有“往一个 0733 目录里丢文本文件”，一行命令都执行不了。</p>
 
-  <pre><code>浏览器 ──POST──► index.cgi ──写请求文件──► /var/lib/s2print/action/q/*.req
+  <pre><code>浏览器 ──POST──► index.cgi ──写请求文件──► /var/lib/cupsprint/action/q/*.req
                      │                                  │
-                     │                         s2print-action.path (root)
+                     │                         cupsprint-action.path (root)
                      │                                  ▼
-                     │                        s2print action-drain ──► 白名单执行
+                     │                        cupsprint action-drain ──► 白名单执行
                      │                                  │
                      └────── result.tsv ◄───────────────┘</code></pre>
 
   <h3>三档开关</h3>
   <div class="tbl">
     <table>
-      <thead><tr><th style="width:120px">S2P_WEB_ACTIONS</th><th>页面可用</th><th>适用</th></tr></thead>
+      <thead><tr><th style="width:120px">CP_WEB_ACTIONS</th><th>页面可用</th><th>适用</th></tr></thead>
       <tbody>
         <tr><td><code>off</code></td><td>纯只读，一个按钮都不渲染</td><td>只需要“看一眼”，或临时收紧</td></tr>
         <tr><td><code>safe</code></td><td>重新扫描、打印测试页</td><td>多人共用一台 NAS，只给家人“能打印”</td></tr>
@@ -463,18 +463,18 @@ s2print ui-snapshot   ──►  /var/lib/s2print/ui.tsv  ──►  ui/index.cg
 
   <h3>为什么它不等于 root 入口</h3>
   <ul>
-    <li><b>动词白名单</b>：<code>action_verb_allowed()</code> 只认四个值，且必须与 <code>S2P_WEB_ACTIONS</code> 档位相符，其余一律拒绝并落一条失败结果。</li>
-    <li><b>队列名双重校验</b>：字符白名单（<code>[A-Za-z0-9._-]</code>、≤48 字符）+ 必须存在于 <code>lpstat</code> + 必须以 <code>S2-</code> 前缀开头（<code>own_queue_ok</code>），杜绝动别人的队列。</li>
+    <li><b>动词白名单</b>：<code>action_verb_allowed()</code> 只认四个值，且必须与 <code>CP_WEB_ACTIONS</code> 档位相符，其余一律拒绝并落一条失败结果。</li>
+    <li><b>队列名双重校验</b>：字符白名单（<code>[A-Za-z0-9._-]</code>、≤48 字符）+ 必须存在于 <code>lpstat</code> + 必须以 <code>CP-</code> 前缀开头（<code>own_queue_ok</code>），杜绝动别人的队列。</li>
     <li><b>驱动只能取自实测枚举</b>：<code>set_driver_core</code> 的候选来自本机 <code>lpinfo -m</code>，不接受任意 PPD 路径。</li>
-    <li><b>请求有生命周期</b>：超过 <code>S2P_ACTION_TTL</code>（默认 120 秒）的请求作废，避免对着已经变化的设备动手；请求文件处理完立即删除。</li>
-    <li><b>并发有锁</b>：drain 用 <code>flock -w 30 /run/s2print-action.lock</code>，多个请求不会互相踩。</li>
+    <li><b>请求有生命周期</b>：超过 <code>CP_ACTION_TTL</code>（默认 120 秒）的请求作废，避免对着已经变化的设备动手；请求文件处理完立即删除。</li>
+    <li><b>并发有锁</b>：drain 用 <code>flock -w 30 /run/cupsprint-action.lock</code>，多个请求不会互相踩。</li>
     <li><b>参数在两道过滤</b>：CGI 侧对 verb/queue/mode/kw 分别做字符集与长度截断，drain 侧再校验一遍——不信任前端。</li>
   </ul>
 
   <h3>身份与审计</h3>
   <p>fnOS 的页面可见范围由应用入口的 <code>ui/config</code> 里 <code>allUsers</code> 决定，<b>CGI 进程里拿不到登录账号</b>（实测 nginx 不注入 <code>REMOTE_USER</code> 一类头）。所以“页面限管理员”在这套架构下做不到，只有“全员可见”或“仅管理员可见”两个极端。既然账号拿不到，审计就记唯一可得的维度：<b>发起方 IP 与 UA</b>。</p>
-  <pre><code>2026-12-20 00:33:00 [ok] set-driver S2-HP_Color_LaserJet_CP1215  已切换驱动 cand=... from=192.168.1.20 ua=Mozilla/5.0 (iPhone)</code></pre>
-  <p>每次执行追加一行到 <code>/var/log/s2print/action.log</code>；页面侧的结果条保留 15 分钟。</p>
+  <pre><code>2026-12-20 00:33:00 [ok] set-driver CP-HP_Color_LaserJet_CP1215  已切换驱动 cand=... from=192.168.1.20 ua=Mozilla/5.0 (iPhone)</code></pre>
+  <p>每次执行追加一行到 <code>/var/log/cupsprint/action.log</code>；页面侧的结果条保留 15 分钟。</p>
 
   <h3>结果回显的时序</h3>
   <p>这里踩过一个真实的坑并已修掉：drain 读到请求后<b>立刻删除请求文件</b>，然后才执行（<code>lp -d</code> 要 0.5～2 秒）。如果页面正好在这段窗口里刷新，会看到“请求没了、结果还是旧的”，判定不出有动作在飞，于是干等 45 秒——表现为“点了按钮没反应，必须手动点刷新”。1.2.2 用两条机制封住：</p>
@@ -484,7 +484,7 @@ s2print ui-snapshot   ──►  /var/lib/s2print/ui.tsv  ──►  ui/index.cg
   </ul>
 
   <h3>异常状态的处置</h3>
-  <p>页面对异常给出可执行提示而不是空白：CUPS 未运行、Bonjour 未广播、端口未监听都会顶一条黄条并指向 <code>s2print doctor</code>；动作目录不可写时直接提示“页面写操作暂不可用”并给出等价的终端命令；请求超过 TTL 会回一条“已作废，请刷新重试”。</p>
+  <p>页面对异常给出可执行提示而不是空白：CUPS 未运行、Bonjour 未广播、端口未监听都会顶一条黄条并指向 <code>cupsprint doctor</code>；动作目录不可写时直接提示“页面写操作暂不可用”并给出等价的终端命令；请求超过 TTL 会回一条“已作废，请刷新重试”。</p>
 </div>
 
 <h2 id="s6"><span class="num">07</span>安装、升级与日常运维</h2>
@@ -494,13 +494,13 @@ s2print ui-snapshot   ──►  /var/lib/s2print/ui.tsv  ──►  ui/index.cg
     <table>
       <thead><tr><th style="width:130px">形态</th><th>适用</th><th>做法</th></tr></thead>
       <tbody>
-        <tr><td><code>.fpk</code>（推荐）</td><td>fnOS 应用中心侧载安装，图形化一步到位</td><td>上传 <code>s2print-1.2.3-all.fpk</code>（x86_64 与 arm64 通用；也可改用 <code>-x86</code> / <code>-arm</code> 定向包）到应用中心「手动安装」，装完即生效；卸载走应用中心，队列与备份按提示保留</td></tr>
+        <tr><td><code>.fpk</code>（推荐）</td><td>fnOS 应用中心侧载安装，图形化一步到位</td><td>上传 <code>cupsprint-1.3.0-all.fpk</code>（x86_64 与 arm64 通用；也可改用 <code>-x86</code> / <code>-arm</code> 定向包）到应用中心「手动安装」，装完即生效；卸载走应用中心，队列与备份按提示保留</td></tr>
         <tr><td><code>.run</code>（自解压）</td><td>非 fnOS 的 Debian/Ubuntu、或想看完整安装输出、想用 <code>--dry-run</code>/<code>--offline-dir</code></td><td>见下方 8 步</td></tr>
       </tbody>
     </table>
   </div>
-  <p style="margin-top:16px"><code>.fpk</code> 不是另一个实现：包内 <code>app/</code> 就是 <code>.run</code> 的同一套运行载荷（12 个文件），再加上 <code>ui/</code> 页面四文件；安装回调把 <code>app/</code> 复制到 <code>/usr/local/s2print</code> 后执行同一段安装逻辑，落点、托管文件、备份位置、systemd 单元完全相同。因此两种形态可互相覆盖，CLI <code>s2print</code> 行为一致，差别只在 <code>.run</code> 不带桌面入口。</p>
-  <p><b>命令行升级路径</b>：应用中心图形界面的「手动安装」会走完整升级流程；命令行下 <code>appcenter-cli install-fpk</code> 对已安装的应用只回一句 <code>is installed</code>、不会覆盖，正确做法是把 fpk 解成开发目录后 <code>appcenter-cli install-local -d &lt;目录&gt;</code>——目录需含 <code>manifest</code> / <code>cmd/</code> / <code>config/</code> / <code>wizard/</code> / <code>app/</code>（<code>app.tgz</code> 展开为 <code>app/</code>），它按「卸载 → 安装」完整走一遍，队列、广播与 <code>/etc/s2print/s2print.conf</code> 原地保留。</p>
+  <p style="margin-top:16px"><code>.fpk</code> 不是另一个实现：包内 <code>app/</code> 就是 <code>.run</code> 的同一套运行载荷（12 个文件），再加上 <code>ui/</code> 页面四文件；安装回调把 <code>app/</code> 复制到 <code>/usr/local/cupsprint</code> 后执行同一段安装逻辑，落点、托管文件、备份位置、systemd 单元完全相同。因此两种形态可互相覆盖，CLI <code>cupsprint</code> 行为一致，差别只在 <code>.run</code> 不带桌面入口。</p>
+  <p><b>命令行升级路径</b>：应用中心图形界面的「手动安装」会走完整升级流程；命令行下 <code>appcenter-cli install-fpk</code> 对已安装的应用只回一句 <code>is installed</code>、不会覆盖，正确做法是把 fpk 解成开发目录后 <code>appcenter-cli install-local -d &lt;目录&gt;</code>——目录需含 <code>manifest</code> / <code>cmd/</code> / <code>config/</code> / <code>wizard/</code> / <code>app/</code>（<code>app.tgz</code> 展开为 <code>app/</code>），它按「卸载 → 安装」完整走一遍，队列、广播与 <code>/etc/cupsprint/cupsprint.conf</code> 原地保留。</p>
 
   <h3>.fpk 的三处刻意设置</h3>
   <ul>
@@ -508,24 +508,24 @@ s2print ui-snapshot   ──►  /var/lib/s2print/ui.tsv  ──►  ui/index.cg
     <li><b><code>ctl_stop=true</code></b>：应用中心才会显示运行状态与「打开」，并在点图标时去读 <code>cmd/main status</code>。但 <code>cmd/main</code> 的 <code>stop</code> 刻意空转——<code>cupsd</code> 是系统打印服务，停掉会连带影响该机上所有其它打印队列，不该由应用开关来关。</li>
     <li><b>不声明 <code>service_port</code></b>：631 由系统 <code>cupsd</code> 自己监听、且装机时通常已在运行。声明端口会让应用中心做端口占用检查与网关映射，反而在“服务已在跑”时判定失败。应用本体不监听任何端口。</li>
   </ul>
-  <p style="margin-top:12px">生命周期脚本按应用中心契约实现：<code>install</code> 建目录+安装+建队列，<code>install_init</code> 预检，<code>upgrade_init/callback</code> 先停巡检再刷载荷（保留 <code>/etc/s2print/s2print.conf</code> 与首次 CUPS 备份），<code>config_callback</code> 重写 Bonjour 广播，<code>uninstall_init</code> 先停单元，<code>uninstall_callback</code> 清程序与广播文件。<code>main</code> 提供 <code>start/stop/status</code>，<code>status</code> 以退出码 0/3 表示运行与否。</p>
+  <p style="margin-top:12px">生命周期脚本按应用中心契约实现：<code>install</code> 建目录+安装+建队列，<code>install_init</code> 预检，<code>upgrade_init/callback</code> 先停巡检再刷载荷（保留 <code>/etc/cupsprint/cupsprint.conf</code> 与首次 CUPS 备份），<code>config_callback</code> 重写 Bonjour 广播，<code>uninstall_init</code> 先停单元，<code>uninstall_callback</code> 清程序与广播文件。<code>main</code> 提供 <code>start/stop/status</code>，<code>status</code> 以退出码 0/3 表示运行与否。</p>
 
   <h3>安装（8 步）</h3>
   <pre><code># 校验 → 安装 → 自检
-sha256sum -c s2print-1.2.3.run.sha256
-sudo chmod +x s2print-1.2.3.run
-sudo ./s2print-1.2.3.run            # 交互确认
-sudo ./s2print-1.2.3.run --yes      # 无人值守
+sha256sum -c cupsprint-1.3.0.run.sha256
+sudo chmod +x cupsprint-1.3.0.run
+sudo ./cupsprint-1.3.0.run            # 交互确认
+sudo ./cupsprint-1.3.0.run --yes      # 无人值守
 
 # 只看不动
-sudo ./s2print-1.2.3.run --dry-run --yes</code></pre>
+sudo ./cupsprint-1.3.0.run --dry-run --yes</code></pre>
   <div class="tbl">
     <table>
       <thead><tr><th>步骤</th><th>动作</th><th>失败时的处置</th></tr></thead>
       <tbody>
         <tr><td>1/8</td><td>环境预检：平台、架构、根分区余量</td><td>x86_64 / arm64 均受支持，其它架构仅告警不阻断</td></tr>
         <tr><td>2/8</td><td>安装依赖：cups / cups-filters / avahi / ipp-usb / gutenprint / foo2zjs / brlaser / splix / foomatic（<b>先查后装</b>：<code>dpkg-query</code> 判定 18 个包，全已装则整段跳过；缺包合并成一次 <code>apt-get install</code>，失败才刷索引重试一次）</td><td>支持 <code>--offline-dir</code> 用预下载 deb 目录，离线装机</td></tr>
-        <tr><td>3/8</td><td>备份原 CUPS 配置到 <code>/var/lib/s2print/backup/&lt;时间戳&gt;</code>（只做首次）</td><td>已有备份则保留首次那份</td></tr>
+        <tr><td>3/8</td><td>备份原 CUPS 配置到 <code>/var/lib/cupsprint/backup/&lt;时间戳&gt;</code>（只做首次）</td><td>已有备份则保留首次那份</td></tr>
         <tr><td>4/8</td><td>写入受管 CUPS 配置并启动</td><td>启动失败即中止，不做后续改动</td></tr>
         <tr><td>5/8</td><td>安装 4 个 systemd 单元与 udev 规则</td><td>—</td></tr>
         <tr><td>6/8</td><td>扫描设备并建队列</td><td>暂无打印机不算失败，插上后自动重扫</td></tr>
@@ -540,31 +540,31 @@ sudo ./s2print-1.2.3.run --dry-run --yes</code></pre>
     <table>
       <thead><tr><th>命令</th><th>用途</th></tr></thead>
       <tbody>
-        <tr><td><code>s2print status</code></td><td>队列、URI、驱动、mDNS 广播、cupsd 日志尾部，一屏看完</td></tr>
-        <tr><td><code>s2print doctor</code></td><td>逐项体检：cupsd、avahi、urftopdf、广播记录、端口、证书</td></tr>
-        <tr><td><code>s2print explain [型号]</code></td><td>打印选型决策：命中哪一级、命中哪条 PPD、为什么放弃</td></tr>
-        <tr><td><code>s2print rescan</code></td><td>重新扫描设备并补齐缺失队列</td></tr>
-        <tr><td><code>s2print add --uri … [--model X | --ppd 路径 | --raw]</code></td><td>手动加队列，<code>--list-drivers</code> 可列可用驱动</td></tr>
-        <tr><td><code>s2print del &lt;队列&gt;</code></td><td>删队列并撤掉对应广播文件</td></tr>
-        <tr><td><code>s2print test [队列]</code></td><td>打印内置测试页（含版本与队列信息）</td></tr>
-        <tr><td><code>s2print mdns</code></td><td>重写并重载全部广播文件</td></tr>
-        <tr><td><code>s2print tls on|off</code></td><td>开关 <code>_ipps._tcp</code> 与自签证书</td></tr>
-        <tr><td><code>s2print restore-conf</code></td><td>还原首次备份的 CUPS 配置</td></tr>
-        <tr><td><code>s2print uninstall [--purge]</code></td><td>卸载程序与单元，保留（或清除）队列与备份</td></tr>
-        <tr><td><code>s2print version</code></td><td>版本号</td></tr>
+        <tr><td><code>cupsprint status</code></td><td>队列、URI、驱动、mDNS 广播、cupsd 日志尾部，一屏看完</td></tr>
+        <tr><td><code>cupsprint doctor</code></td><td>逐项体检：cupsd、avahi、urftopdf、广播记录、端口、证书</td></tr>
+        <tr><td><code>cupsprint explain [型号]</code></td><td>打印选型决策：命中哪一级、命中哪条 PPD、为什么放弃</td></tr>
+        <tr><td><code>cupsprint rescan</code></td><td>重新扫描设备并补齐缺失队列</td></tr>
+        <tr><td><code>cupsprint add --uri … [--model X | --ppd 路径 | --raw]</code></td><td>手动加队列，<code>--list-drivers</code> 可列可用驱动</td></tr>
+        <tr><td><code>cupsprint del &lt;队列&gt;</code></td><td>删队列并撤掉对应广播文件</td></tr>
+        <tr><td><code>cupsprint test [队列]</code></td><td>打印内置测试页（含版本与队列信息）</td></tr>
+        <tr><td><code>cupsprint mdns</code></td><td>重写并重载全部广播文件</td></tr>
+        <tr><td><code>cupsprint tls on|off</code></td><td>开关 <code>_ipps._tcp</code> 与自签证书</td></tr>
+        <tr><td><code>cupsprint restore-conf</code></td><td>还原首次备份的 CUPS 配置</td></tr>
+        <tr><td><code>cupsprint uninstall [--purge]</code></td><td>卸载程序与单元，保留（或清除）队列与备份</td></tr>
+        <tr><td><code>cupsprint version</code></td><td>版本号</td></tr>
       </tbody>
     </table>
   </div>
 
   <h3>自动化三件套</h3>
   <ul>
-    <li><b>开机</b>：<code>s2print.service</code>（oneshot，<code>After=cups.service avahi-daemon.service</code>）执行 <code>s2print boot</code>，补齐队列与广播。</li>
-    <li><b>热插拔</b>：<code>99-s2print.rules</code> 匹配 USB 打印机接口与 <code>/dev/usb/lp*</code>，并置 <code>MODE=0664 GROUP=lp</code>，触发 <code>s2print-rescan.service</code>。</li>
-    <li><b>巡检</b>：<code>s2print-health.timer</code> 每 5 分钟跑一次 <code>s2print health</code>：补缺失队列、修丢失的广播、按需清理卡死作业。</li>
+    <li><b>开机</b>：<code>cupsprint.service</code>（oneshot，<code>After=cups.service avahi-daemon.service</code>）执行 <code>cupsprint boot</code>，补齐队列与广播。</li>
+    <li><b>热插拔</b>：<code>99-cupsprint.rules</code> 匹配 USB 打印机接口与 <code>/dev/usb/lp*</code>，并置 <code>MODE=0664 GROUP=lp</code>，触发 <code>cupsprint-rescan.service</code>。</li>
+    <li><b>巡检</b>：<code>cupsprint-health.timer</code> 每 5 分钟跑一次 <code>cupsprint health</code>：补缺失队列、修丢失的广播、按需清理卡死作业。</li>
   </ul>
 
   <h3>升级</h3>
-  <p>同名新版本包直接覆盖安装即可：程序与托管配置会被替换，<code>/etc/s2print/s2print.conf</code> 与既有备份<b>保持不动</b>，队列不重建。<code>version</code> 与 <code>status</code> 都可核对当前生效版本。</p>
+  <p>同名新版本包直接覆盖安装即可：程序与托管配置会被替换，<code>/etc/cupsprint/cupsprint.conf</code> 与既有备份<b>保持不动</b>，队列不重建。<code>version</code> 与 <code>status</code> 都可核对当前生效版本。</p>
 </div>
 
 <h2 id="s7"><span class="num">08</span>客户端接入步骤</h2>
@@ -578,7 +578,7 @@ sudo ./s2print-1.2.3.run --dry-run --yes</code></pre>
         <li>“打印机”一栏里应出现 <code>&lt;主机名&gt; - HP LaserJet 1020</code>。</li>
         <li>选份数、纸张，点“打印”。首次出纸约 10–30 秒（PDF 渲染 + USB 传输）。</li>
       </ol>
-      <p style="color:var(--ink3);font-size:14px">看不到时先跑 <code>s2print doctor</code>，再检查手机与 NAS 是否跨 VLAN。</p>
+      <p style="color:var(--ink3);font-size:14px">看不到时先跑 <code>cupsprint doctor</code>，再检查手机与 NAS 是否跨 VLAN。</p>
     </div>
     <div>
       <h3>Android（按机型分两条路）</h3>
@@ -605,7 +605,7 @@ sudo ./s2print-1.2.3.run --dry-run --yes</code></pre>
         <tr>
           <td>手机打印面板完全看不到打印机</td>
           <td>avahi 未运行；或 <code>5353/udp</code> 被防火墙拦；或手机与 NAS 跨网段</td>
-          <td><code>systemctl status avahi-daemon</code>；<code>s2print mdns</code>；核对是否同网段</td>
+          <td><code>systemctl status avahi-daemon</code>；<code>cupsprint mdns</code>；核对是否同网段</td>
         </tr>
         <tr>
           <td>能列出来但是灰色的、点不进去（典型：小米 / 红米）</td>
@@ -620,7 +620,7 @@ sudo ./s2print-1.2.3.run --dry-run --yes</code></pre>
         <tr>
           <td>能看到，但点了“打印”报无法连接</td>
           <td>记录缺失 <code>URF</code> 或 <code>_universal</code> 子类型；或 <code>urftopdf</code> 不在</td>
-          <td><code>s2print doctor</code> 看 URF 与滤镜检查项；确认 <code>cups-filters</code> 已装</td>
+          <td><code>cupsprint doctor</code> 看 URF 与滤镜检查项；确认 <code>cups-filters</code> 已装</td>
         </tr>
         <tr>
           <td>局域网里出现两台同名打印机</td>
@@ -630,12 +630,12 @@ sudo ./s2print-1.2.3.run --dry-run --yes</code></pre>
         <tr>
           <td>出纸乱码 / 空白页</td>
           <td>队列用了不匹配的 PPD（典型是通用 PCL 打到了非 PCL 机型）</td>
-          <td><code>s2print explain &lt;型号&gt;</code> 复核选型；必要时 <code>del</code> 后用 <code>add --ppd</code> 指定</td>
+          <td><code>cupsprint explain &lt;型号&gt;</code> 复核选型；必要时 <code>del</code> 后用 <code>add --ppd</code> 指定</td>
         </tr>
         <tr>
           <td>作业一直停在“正在处理”</td>
           <td>USB 设备被占用、后端卡死、或打印机离线</td>
-          <td><code>s2print health</code>；<code>lpstat -o</code> 看队列；必要时 <code>cancel -a</code></td>
+          <td><code>cupsprint health</code>；<code>lpstat -o</code> 看队列；必要时 <code>cancel -a</code></td>
         </tr>
         <tr>
           <td>本机 <code>lpadmin</code> 报 Unauthorized</td>
@@ -644,13 +644,13 @@ sudo ./s2print-1.2.3.run --dry-run --yes</code></pre>
         </tr>
         <tr>
           <td>插拔后队列没更新</td>
-          <td>udev 规则未加载，或 <code>S2P_AUTO_PROVISION=no</code></td>
-          <td><code>udevadm control --reload-rules</code>；<code>sudo s2print rescan</code></td>
+          <td>udev 规则未加载，或 <code>CP_AUTO_PROVISION=no</code></td>
+          <td><code>udevadm control --reload-rules</code>；<code>sudo cupsprint rescan</code></td>
         </tr>
         <tr>
           <td>Android 只显示“不可用”</td>
           <td>缺 <code>_ipps._tcp</code> 或 <code>pdl</code> 不含其支持的格式</td>
-          <td><code>sudo s2print tls on</code> 后再 <code>s2print mdns</code></td>
+          <td><code>sudo cupsprint tls on</code> 后再 <code>cupsprint mdns</code></td>
         </tr>
       </tbody>
     </table>
@@ -664,8 +664,8 @@ sudo ./s2print-1.2.3.run --dry-run --yes</code></pre>
     <li><b>暴露面</b>：631/tcp（IPP）与 5353/udp（mDNS），仅对 <code>@LOCAL</code> 网段开放。不要把 631 映射到公网。</li>
     <li><b>管理面</b>：<code>/admin</code> 要求 <code>@SYSTEM</code>；Web 界面默认对本地网段可见，只读队列信息，改配置仍需账号。</li>
     <li><b>TLS</b>：自签证书（RSA 2048 / 3650 天）只做“能协商加密”的作用，<b>不被任何系统信任</b>。对安全有要求的场景应在内网自建 CA 并在客户端导入根证书。</li>
-    <li><b>raw 队列</b>：无驱动时选 <code>S2P_RAW_POLICY=raw</code> 会建 raw 队列，客户端需自带对应驱动（如 Zebra 的 ZPL 驱动）。raw 队列不过滤内容，<b>任何能访问 631 的设备都能让它原样输出字节</b>，仅建议在可信内网启用。</li>
-    <li><b>权限</b>：所有写操作需 root；<code>s2print</code> 自身不做提权，靠调用方 <code>sudo</code>。</li>
+    <li><b>raw 队列</b>：无驱动时选 <code>CP_RAW_POLICY=raw</code> 会建 raw 队列，客户端需自带对应驱动（如 Zebra 的 ZPL 驱动）。raw 队列不过滤内容，<b>任何能访问 631 的设备都能让它原样输出字节</b>，仅建议在可信内网启用。</li>
+    <li><b>权限</b>：所有写操作需 root；<code>cupsprint</code> 自身不做提权，靠调用方 <code>sudo</code>。</li>
   </ul>
   <h3>已知限制</h3>
   <div class="tbl">
@@ -690,11 +690,11 @@ sudo ./s2print-1.2.3.run --dry-run --yes</code></pre>
     <table>
       <thead><tr><th style="width:110px">形态</th><th>文件 / 大小</th><th>SHA256</th></tr></thead>
       <tbody>
-        <tr><td>应用中心包（全平台）</td><td><code>s2print-1.2.3-all.fpk</code><br>53,671 字节 · <code>platform=all</code> · 已签名</td><td><code>5d0ff3cbe5ac838d0ac5b0ae08269db0eb42c136cd25f3efb01d123ba6ba2205</code></td></tr>
-        <tr><td>应用中心包（定向）</td><td><code>s2print-1.2.3-x86.fpk</code> 53,676 B · <code>platform=x86</code><br><code>s2print-1.2.3-arm.fpk</code> 53,670 B · <code>platform=arm</code></td><td><code>7762d29a…a8093dc3</code><br><code>f1a722d0…8961ab21</code></td></tr>
-        <tr><td>自解压包</td><td><code>s2print-1.2.3.run</code><br>75,830 字节 / 2,062 行（与架构无关）</td><td><code>a08b5c53bba12ff47943a808f495ec8c8720d705b7aa54efa8b2a50504fe890c</code></td></tr>
+        <tr><td>应用中心包（全平台）</td><td><code>cupsprint-1.3.0-all.fpk</code><br>53,688 字节 · <code>platform=all</code> · 已签名</td><td><code>97fc59aa485ef3bcdd632a0770bb2f8d31033b45b9415c29da0ea60c0dc6498f</code></td></tr>
+        <tr><td>应用中心包（定向）</td><td><code>cupsprint-1.3.0-x86.fpk</code> 53,698 B · <code>platform=x86</code><br><code>cupsprint-1.3.0-arm.fpk</code> 53,689 B · <code>platform=arm</code></td><td><code>e0205baa…e22dd439</code><br><code>dfd3ebab…ba0b44a1</code></td></tr>
+        <tr><td>自解压包</td><td><code>cupsprint-1.3.0.run</code><br>76,015 字节 / 2,062 行（与架构无关）</td><td><code>8c1ff69904ade73848a9497bcf8aef34f62e7cbf7ccf512f444ecb0e41b66d3f</code></td></tr>
         <tr><td>伴生校验</td><td colspan="2"><code>*.fpk.sha256</code> / <code>*.run.sha256</code>，两者均可 <code>sha256sum -c</code> 复核</td></tr>
-        <tr><td>安装前自检</td><td colspan="2"><code>.run</code>：<code>./s2print-1.2.3.run --self-test</code> 逐文件比对包内清单；<code>.fpk</code>：包内 <code>checksum</code> 字段即 <code>app.tgz</code> 的 MD5，安装前由应用中心自行校验</td></tr>
+        <tr><td>安装前自检</td><td colspan="2"><code>.run</code>：<code>./cupsprint-1.3.0.run --self-test</code> 逐文件比对包内清单；<code>.fpk</code>：包内 <code>checksum</code> 字段即 <code>app.tgz</code> 的 MD5，安装前由应用中心自行校验</td></tr>
       </tbody>
     </table>
   </div>
@@ -705,29 +705,29 @@ sudo ./s2print-1.2.3.run --dry-run --yes</code></pre>
     <table>
       <thead><tr><th>路径</th><th>权限</th><th>SHA256（前 12 位）</th></tr></thead>
       <tbody>
-        <tr><td><code>bin/s2print</code></td><td>0755</td><td><code>aedcf2f0fe88</code></td></tr>
-        <tr><td><code>etc/s2print.conf</code></td><td>0644</td><td><code>a23abe0ad203</code></td></tr>
-        <tr><td><code>etc/cupsd.conf</code></td><td>0644</td><td><code>9ddc89df69bd</code></td></tr>
-        <tr><td><code>etc/cups-files.conf</code></td><td>0640</td><td><code>c14bba315d36</code></td></tr>
-        <tr><td><code>systemd/s2print.service</code></td><td>0644</td><td><code>d5f987f3578a</code></td></tr>
-        <tr><td><code>systemd/s2print-rescan.service</code></td><td>0644</td><td><code>c0f973b266ce</code></td></tr>
-        <tr><td><code>systemd/s2print-health.service</code></td><td>0644</td><td><code>7f700d05a369</code></td></tr>
-        <tr><td><code>systemd/s2print-health.timer</code></td><td>0644</td><td><code>7558ac8880f8</code></td></tr>
-        <tr><td><code>systemd/s2print-action.service</code></td><td>0644</td><td><code>8880d296f46e</code></td></tr>
-        <tr><td><code>systemd/s2print-action.path</code></td><td>0644</td><td><code>90f0089c4cdb</code></td></tr>
-        <tr><td><code>udev/99-s2print.rules</code></td><td>0644</td><td><code>722a775cf993</code></td></tr>
-        <tr><td><code>config/privilege</code> / <code>config/resource</code></td><td>0644</td><td><code>778fc3d064a9</code> / <code>9ad8c6486cff</code></td></tr>
-        <tr><td><code>ui/config</code></td><td>0644</td><td><code>370b903de07d</code></td></tr>
-        <tr><td><code>ui/index.cgi</code></td><td>0755</td><td><code>388d978274d6</code></td></tr>
+        <tr><td><code>bin/cupsprint</code></td><td>0755</td><td><code>a3e1973212e9</code></td></tr>
+        <tr><td><code>etc/cupsprint.conf</code></td><td>0644</td><td><code>899841be72a5</code></td></tr>
+        <tr><td><code>etc/cupsd.conf</code></td><td>0644</td><td><code>f0b663cbb47a</code></td></tr>
+        <tr><td><code>etc/cups-files.conf</code></td><td>0640</td><td><code>420641ddb7c9</code></td></tr>
+        <tr><td><code>systemd/cupsprint.service</code></td><td>0644</td><td><code>6bcd4fbd10bd</code></td></tr>
+        <tr><td><code>systemd/cupsprint-rescan.service</code></td><td>0644</td><td><code>6a509b41053f</code></td></tr>
+        <tr><td><code>systemd/cupsprint-health.service</code></td><td>0644</td><td><code>aba726eb0df8</code></td></tr>
+        <tr><td><code>systemd/cupsprint-health.timer</code></td><td>0644</td><td><code>2492d0dfdfaa</code></td></tr>
+        <tr><td><code>systemd/cupsprint-action.service</code></td><td>0644</td><td><code>b908925a1ce1</code></td></tr>
+        <tr><td><code>systemd/cupsprint-action.path</code></td><td>0644</td><td><code>6cd2bddf7d1b</code></td></tr>
+        <tr><td><code>udev/99-cupsprint.rules</code></td><td>0644</td><td><code>6f4b515a441e</code></td></tr>
+        <tr><td><code>config/privilege</code> / <code>config/resource</code></td><td>0644</td><td><code>778fc3d064a9</code> / <code>c1db70bba10a</code></td></tr>
+        <tr><td><code>ui/config</code></td><td>0644</td><td><code>a9dc90e1a6ec</code></td></tr>
+        <tr><td><code>ui/index.cgi</code></td><td>0755</td><td><code>44629c77ce0d</code></td></tr>
         <tr><td><code>ui/index.html</code></td><td>0644</td><td><code>2ceca3009bba</code></td></tr>
         <tr><td><code>ui/images/icon-64.png</code> / <code>icon-256.png</code></td><td>0644</td><td><code>af41c88ae376</code> / <code>63b6b13c3d53</code></td></tr>
-        <tr><td><code>README.md</code></td><td>0644</td><td><code>050bd6185a0c</code></td></tr>
+        <tr><td><code>README.md</code></td><td>0644</td><td><code>8b1ad6b80d2d</code></td></tr>
       </tbody>
     </table>
   </div>
 
   <h3>版本追溯</h3>
-  <p>打包器 <code>build/build.ps1 -Version X.Y.Z</code> 是唯一版本真源：产物名、包内 <code>S2P_VER</code>、测试页水印、<code>installed</code> 记录全部随参数一致；所有载荷统一转 LF 并以单换行结尾，打包后断言产物内无 CR，再生成逐文件 SHA256 与整体 SHA256。历史上每个版本都保留在 <code>dist/</code> 与其 <code>.sha256</code> 旁边，可随时 <code>sha256sum -c</code> 复核。</p>
+  <p>打包器 <code>build/build.ps1 -Version X.Y.Z</code> 是唯一版本真源：产物名、包内 <code>CP_VER</code>、测试页水印、<code>installed</code> 记录全部随参数一致；所有载荷统一转 LF 并以单换行结尾，打包后断言产物内无 CR，再生成逐文件 SHA256 与整体 SHA256。历史上每个版本都保留在 <code>dist/</code> 与其 <code>.sha256</code> 旁边，可随时 <code>sha256sum -c</code> 复核。</p>
 
   <h3>验证记录（Debian/Ubuntu 侧真实执行）</h3>
   <div class="tbl">
@@ -746,7 +746,7 @@ sudo ./s2print-1.2.3.run --dry-run --yes</code></pre>
         <tr><td>fpk 包结构</td><td>解包核对 <code>manifest</code> / <code>config/{privilege,resource}</code> / <code>wizard/install</code> / 双图标 / <code>cmd/*</code> 九脚本</td><td><span class="tag t-ok">齐全，JSON 配置解析通过</span></td></tr>
         <tr><td>fpk 载荷一致</td><td><code>manifest.checksum</code> 与实际 <code>app.tgz</code> 的 MD5 比对</td><td><span class="tag t-ok">一致（<code>a1312c1c…</code>），26 条目</span></td></tr>
         <tr><td>fpk 脚本</td><td>对包内 9 个生命周期脚本与主程序跑 <code>bash -n</code></td><td><span class="tag t-ok">全部通过，且无 CR 残留</span></td></tr>
-        <tr><td>包内主程序自跑</td><td>从 <code>app.tgz</code> 解出的 <code>bin/s2print</code> 直接跑 <code>__install --dry-run</code></td><td><span class="tag t-ok">正常进入 8 步流程</span></td></tr>
+        <tr><td>包内主程序自跑</td><td>从 <code>app.tgz</code> 解出的 <code>bin/cupsprint</code> 直接跑 <code>__install --dry-run</code></td><td><span class="tag t-ok">正常进入 8 步流程</span></td></tr>
         <tr><td>全平台打包</td><td>三个 <code>.fpk</code> 解包比对 <code>manifest</code> 平台行与 <code>app.tgz</code> 逐文件指纹</td><td><span class="tag t-ok">平台行分别为 <code>all</code> / <code>x86</code> / <code>arm</code>；19 个文件 SHA256 零差异，checksum、载荷条目、CR 断言全过</span></td></tr>
         <tr><td>开发者签名</td><td>签名机 root 证书 <code>sudo fnpack build</code>，回读 <code>META-INF</code> 三件套并逐条核 <code>checksums.json</code></td><td><span class="tag t-ok">算法 <code>RSA-SHA256</code>；16 条指纹全对；<code>signature.json</code> 的证书 DER 指纹与包内 <code>developer.crt</code> 一致（<code>e80b8ebd…</code>），且与签名机 <code>/root</code> 证书逐字节相同</span></td></tr>
         <tr><td>应用中心准入</td><td>fnOS arm64 真机侧载 <code>.fpk</code></td><td><span class="tag t-ok">安装日志 <code>msg=success</code>，自动识别 USB 打印机并建队列，桌面入口可打开</span></td></tr>
@@ -762,7 +762,7 @@ sudo ./s2print-1.2.3.run --dry-run --yes</code></pre>
 </div>
 
 <footer>
-  s2print 1.2.3 · 设计文档 · 打印链路全部基于 CUPS 官方组件，本项目仅提供发现、选型、编排与巡检。
+  cupsprint 1.3.0 · 设计文档 · 打印链路全部基于 CUPS 官方组件，本项目仅提供发现、选型、编排与巡检。
 </footer>
 </div>
 </body>

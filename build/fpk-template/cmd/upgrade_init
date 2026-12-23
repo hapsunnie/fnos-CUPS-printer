@@ -1,7 +1,7 @@
 #!/bin/bash
-# s2print · 升级前: 停止巡检定时器, 避免升级过程中重建队列
+# cupsprint · 升级前: 停止巡检定时器, 避免升级过程中重建队列
 
-systemctl stop s2print-health.timer 2>/dev/null
-systemctl stop s2print-rescan.service 2>/dev/null
+systemctl stop cupsprint-health.timer 2>/dev/null
+systemctl stop cupsprint-rescan.service 2>/dev/null
 
 exit 0

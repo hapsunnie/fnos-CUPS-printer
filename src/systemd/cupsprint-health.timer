@@ -1,11 +1,11 @@
 [Unit]
-Description=s2print 队列健康巡检定时器(每 5 分钟)
+Description=cupsprint 队列健康巡检定时器(每 5 分钟)
 
 [Timer]
 OnBootSec=3min
 OnUnitActiveSec=5min
 AccuracySec=30s
-Unit=s2print-health.service
+Unit=cupsprint-health.service
 
 [Install]
 WantedBy=timers.target

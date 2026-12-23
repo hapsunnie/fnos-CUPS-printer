@@ -1,0 +1,25 @@
+# cupsprint 1.3.0 / x86  fpk 内容指纹
+# manifest.checksum (app.tgz md5) = 6ab9a0ca9984ff3aa846e94c71e39469
+# 生成时间 = 2026-12-23 18:26:28 +08:00
+# 注意: .fpk 的 SHA256 每次打包都会变 (fnpack 写入打包时刻), 追溯请比对本表
+# 签名 = 是 (NAS root 开发者证书, 包内含 META-INF)
+
+a3e1973212e9aa7036994999fa4090ee48491759e575c346be483ef4bbeff635  bin/cupsprint  58689
+778fc3d064a9e56790902274a88558a9fb8ff62d23722c5d57c4ee4d48af17f5  config/privilege  45
+c1db70bba10a7b9ab73c594f3b7c500ca90bc5cdec8e323f6f6cee23bf059113  config/resource  73
+420641ddb7c96d7c6048faebe8807805b16c94eb1d84707609b00429fa9641a7  etc/cups-files.conf  676
+f0b663cbb47a6cbcb07d83aff4c23236c0cf198514464f3d4d025043581e98f1  etc/cupsd.conf  1598
+899841be72a5523e8ce9ff680b7194814c5462e0748ebc1ab2b4ec6364091fa6  etc/cupsprint.conf  2003
+8b1ad6b80d2d3b6a6d0cd3a8e8dad13efa2070416847b9eebde02edf1996d5b6  README.md  5444
+6cd2bddf7d1b68627b8384a2fdf172359f1887d92e0cabc177128c54e9893df8  systemd/cupsprint-action.path  229
+b908925a1ce18ae7fc9d519737e2e8b0d63c4c6a13b1c4244bbcf952696fd4df  systemd/cupsprint-action.service  282
+aba726eb0df83b1de3749c11142cd72d25d8efc802bf8376bfc6e007cf75bbed  systemd/cupsprint-health.service  184
+2492d0dfdfaaba67920dfb40614d5f8f9a012ff475107f4e73939040e0d58fe6  systemd/cupsprint-health.timer  196
+6a509b41053f8e193a842016d2e3b646bb7e587381549c8b3827fce6b75bfd13  systemd/cupsprint-rescan.service  220
+6bcd4fbd10bda26326909b697d4bb53bd1f22e9f0920de739e62679a32ba880e  systemd/cupsprint.service  420
+6f4b515a441e877b459e3d707212984589856aafa558ac2234ff052df619ed2c  udev/99-cupsprint.rules  782
+a9dc90e1a6eca98e60ac4858cc231546ffe7b8034ce8fbf2c4d7a05ba3cc4d4d  ui/config  251
+63b6b13c3d535c45460c8e6336861bc12e542345e4d8da6de5ba4e6ea04007b4  ui/images/icon-256.png  5667
+af41c88ae376c16cfbe40839202dc7c05cb7fb010c00f121ae76cdcda39c6e34  ui/images/icon-64.png  1405
+44629c77ce0db879198a1ebd8d2b91747e5f00e825d6d8f08e994d9ae348e132  ui/index.cgi  17186
+2ceca3009bbae0a8ee777ee79412476a844e53a931c374051547ac7760627256  ui/index.html  6612

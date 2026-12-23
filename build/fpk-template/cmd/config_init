@@ -1,4 +1,4 @@
 #!/bin/bash
-# s2print · 配置向导提交前 (本应用无配置项)
+# cupsprint · 配置向导提交前 (本应用无配置项)
 
 exit 0

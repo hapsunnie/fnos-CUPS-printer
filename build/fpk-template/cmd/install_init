@@ -1,7 +1,7 @@
 #!/bin/bash
-# s2print · 安装前预检
+# cupsprint · 安装前预检
 
-echo "s2print preflight: arch=$(uname -m) kernel=$(uname -r)"
+echo "cupsprint preflight: arch=$(uname -m) kernel=$(uname -r)"
 
 case "$(uname -m)" in
     x86_64|amd64|aarch64|arm64) ;;

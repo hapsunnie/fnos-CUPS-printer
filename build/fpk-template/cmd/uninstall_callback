@@ -1,5 +1,5 @@
 #!/bin/bash
-# s2print · 卸载完成: 还原 CUPS 配置并撤掉广播
+# cupsprint · 卸载完成: 还原 CUPS 配置并撤掉广播
 
 VAR="${TRIM_PKGVAR:-/tmp}"
 mkdir -p "$VAR" 2>/dev/null
@@ -8,14 +8,14 @@ LOG="$VAR/uninstall.log"
 {
     echo "== $(date '+%F %T') uninstall_callback"
 
-    if [ -x /usr/local/s2print/bin/s2print ]; then
-        /usr/local/s2print/bin/s2print uninstall
+    if [ -x /usr/local/cupsprint/bin/cupsprint ]; then
+        /usr/local/cupsprint/bin/cupsprint uninstall
     else
-        echo "[!] 未找到 s2print, 仅清理广播文件"
-        rm -f /etc/avahi/services/s2print-*.service 2>/dev/null
+        echo "[!] 未找到 cupsprint, 仅清理广播文件"
+        rm -f /etc/avahi/services/cupsprint-*.service 2>/dev/null
     fi
 
-    rm -f /etc/avahi/services/s2print-*.service 2>/dev/null
+    rm -f /etc/avahi/services/cupsprint-*.service 2>/dev/null
     systemctl try-reload-or-restart avahi-daemon 2>/dev/null
 } >>"$LOG" 2>&1
 

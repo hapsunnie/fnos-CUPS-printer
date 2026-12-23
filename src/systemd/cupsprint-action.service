@@ -1,0 +1,10 @@
+[Unit]
+Description=cupsprint 页面动作执行器（白名单）
+Documentation=file:/usr/local/cupsprint/README.md
+After=cups.service avahi-daemon.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/cupsprint/bin/cupsprint action-drain
+TimeoutStartSec=120

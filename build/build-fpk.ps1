@@ -1,23 +1,23 @@
 # =============================================================================
-#  s2print fpk 打包器  —  把 src/ 内容打进 fnOS 应用包 (.fpk)
-#  用法:  pwsh -File build\build-fpk.ps1 -Version 1.2.3 -Platform all|x86|arm [-Sign]
-#  产物:  dist\s2print-<ver>-<platform>.fpk  +  .sha256  +  .contents.txt
-#  -Sign:  工程目录送上 NAS，由 root 的开发者证书签名（需 $env:S2_NAS_PASS）
+#  cupsprint fpk 打包器  —  把 src/ 内容打进 fnOS 应用包 (.fpk)
+#  用法:  pwsh -File build\build-fpk.ps1 -Version 1.3.0 -Platform all|x86|arm [-Sign]
+#  产物:  dist\cupsprint-<ver>-<platform>.fpk  +  .sha256  +  .contents.txt
+#  -Sign:  工程目录送上 NAS，由 root 的开发者证书签名（需 $env:NAS_PASS）
 # =============================================================================
 [CmdletBinding()]
 param(
-    [string]$Version  = "1.2.3",
+    [string]$Version  = "1.3.0",
     [string]$Platform = "arm",
     [switch]$Sign,
     [string]$Nas      = "admin@192.168.1.251",
-    [string]$NasTmp   = "/tmp/s2print-sign"
+    [string]$NasTmp   = "/tmp/cupsprint-sign"
 )
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $SrcDir = Join-Path $Root "src"
 $TplDir = Join-Path $Root "build\fpk-template"
-$FpkDir = Join-Path $Root "fpk\s2print"
+$FpkDir = Join-Path $Root "fpk\cupsprint"
 $DistDir = Join-Path $Root "dist"
 $Fnpack = Join-Path $Root "build\tools\fnpack.exe"
 
@@ -43,8 +43,8 @@ function Copy-Lf([string]$from, [string]$to) {
 #  证书用 `sudo fnpack cert import` 导在 root 名下（~/.config/fnpack/certificates），
 #  只有 root 可见，所以远端必须 sudo；私钥不落到数据盘，临时目录用 /tmp。
 function Invoke-RemoteSign([string]$StageDir) {
-    $pw = $env:S2_NAS_PASS
-    if (-not $pw) { Fail "签名需要环境变量 S2_NAS_PASS（NAS 登录口令，同时用于 sudo）" }
+    $pw = $env:NAS_PASS
+    if (-not $pw) { Fail "签名需要环境变量 NAS_PASS（NAS 登录口令，同时用于 sudo）" }
     foreach ($exe in @("ssh", "scp", "tar")) {
         if (-not (Get-Command "$exe.exe" -ErrorAction SilentlyContinue)) { Fail "缺少 $exe.exe（Windows OpenSSH 客户端）" }
     }
@@ -61,7 +61,7 @@ function Invoke-RemoteSign([string]$StageDir) {
                 "-o", "PreferredAuthentications=password", "-o", "PubkeyAuthentication=no",
                 "-o", "NumberOfPasswordPrompts=1")
     $remote = "$NasTmp-$PID"
-    $tarLocal = Join-Path $env:TEMP ("s2print-stage-" + [guid]::NewGuid().ToString("N").Substring(0, 6) + ".tar")
+    $tarLocal = Join-Path $env:TEMP ("cupsprint-stage-" + [guid]::NewGuid().ToString("N").Substring(0, 6) + ".tar")
 
     try {
         Say "  签名: 打包工程目录 → $tarLocal" DarkGray
@@ -82,8 +82,8 @@ function Invoke-RemoteSign([string]$StageDir) {
             ForEach-Object { Say "    $_" DarkGray }
         if ($LASTEXITCODE -ne 0) { Fail "远端 fnpack build（签名）失败" }
 
-        $signed = Join-Path $Root "s2print.signed.fpk"
-        & scp @sshOpt -q "${Nas}:$remote/s2print.fpk" $signed 2>&1 | Out-Null
+        $signed = Join-Path $Root "cupsprint.signed.fpk"
+        & scp @sshOpt -q "${Nas}:$remote/cupsprint.fpk" $signed 2>&1 | Out-Null
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $signed)) { Fail "取回签名包失败" }
 
         # 签名痕迹硬断言: 没有 META-INF 就当没签上
@@ -117,7 +117,7 @@ function Invoke-RemoteSign([string]$StageDir) {
 if (-not (Test-Path -LiteralPath $Fnpack)) { Fail "缺少 build\tools\fnpack.exe" }
 
 Say ""
-Say "  s2print fpk 打包  $Version / $Platform" Cyan
+Say "  cupsprint fpk 打包  $Version / $Platform" Cyan
 Say "  ------------------------------------------"
 
 # --- 1. 清空工作目录 -------------------------------------------------------
@@ -150,19 +150,19 @@ foreach ($c in $cmds) {
     Copy-Lf $s (Join-Path $FpkDir "cmd\$c")
 }
 
-# --- 4. app/ 载荷：与 /usr/local/s2print 完全同构 ---------------------------
+# --- 4. app/ 载荷：与 /usr/local/cupsprint 完全同构 ---------------------------
 $appMap = @(
-    @{ Src = "bin\s2print";          Dst = "bin\s2print" },
-    @{ Src = "etc\s2print.conf";     Dst = "etc\s2print.conf" },
+    @{ Src = "bin\cupsprint";          Dst = "bin\cupsprint" },
+    @{ Src = "etc\cupsprint.conf";     Dst = "etc\cupsprint.conf" },
     @{ Src = "etc\cupsd.conf";       Dst = "etc\cupsd.conf" },
     @{ Src = "etc\cups-files.conf";  Dst = "etc\cups-files.conf" },
-    @{ Src = "systemd\s2print.service";            Dst = "systemd\s2print.service" },
-    @{ Src = "systemd\s2print-rescan.service";     Dst = "systemd\s2print-rescan.service" },
-    @{ Src = "systemd\s2print-health.service";     Dst = "systemd\s2print-health.service" },
-    @{ Src = "systemd\s2print-health.timer";       Dst = "systemd\s2print-health.timer" },
-    @{ Src = "systemd\s2print-action.service";     Dst = "systemd/s2print-action.service" },
-    @{ Src = "systemd\s2print-action.path";        Dst = "systemd/s2print-action.path" },
-    @{ Src = "udev\99-s2print.rules";             Dst = "udev\99-s2print.rules" },
+    @{ Src = "systemd\cupsprint.service";            Dst = "systemd\cupsprint.service" },
+    @{ Src = "systemd\cupsprint-rescan.service";     Dst = "systemd\cupsprint-rescan.service" },
+    @{ Src = "systemd\cupsprint-health.service";     Dst = "systemd\cupsprint-health.service" },
+    @{ Src = "systemd\cupsprint-health.timer";       Dst = "systemd\cupsprint-health.timer" },
+    @{ Src = "systemd\cupsprint-action.service";     Dst = "systemd/cupsprint-action.service" },
+    @{ Src = "systemd\cupsprint-action.path";        Dst = "systemd/cupsprint-action.path" },
+    @{ Src = "udev\99-cupsprint.rules";             Dst = "udev\99-cupsprint.rules" },
     @{ Src = "ui\config";                          Dst = "ui/config" },
     @{ Src = "ui\index.cgi";                       Dst = "ui/index.cgi" },
     @{ Src = "ui\index.html";                      Dst = "ui/index.html" },
@@ -195,17 +195,17 @@ if ($Sign) {
     } finally { Pop-Location }
     $out | ForEach-Object { Say "    $_" DarkGray }
     if ($LASTEXITCODE -ne 0) { Fail "fnpack build 失败" }
-    $produced = Join-Path $Root "s2print.fpk"
-    if (-not (Test-Path -LiteralPath $produced)) { Fail "未生成 s2print.fpk" }
+    $produced = Join-Path $Root "cupsprint.fpk"
+    if (-not (Test-Path -LiteralPath $produced)) { Fail "未生成 cupsprint.fpk" }
 }
 
 # --- 6. 产物落 dist + 逐项校验 --------------------------------------------
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
-$final = Join-Path $DistDir ("s2print-{0}-{1}.fpk" -f $Version, $Platform)
+$final = Join-Path $DistDir ("cupsprint-{0}-{1}.fpk" -f $Version, $Platform)
 Copy-Item -LiteralPath $produced -Destination $final -Force
 Remove-Item -LiteralPath $produced -Force
 
-$work = Join-Path $env:TEMP ("s2print-fpk-check-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+$work = Join-Path $env:TEMP ("cupsprint-fpk-check-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 & tar -xzf $final -C $work
 if ($LASTEXITCODE -ne 0) { Fail "fpk 无法解包" }
@@ -217,7 +217,7 @@ if ($declared.Trim() -ne $actual) { Fail "checksum 不符: 包内=$declared 实�
 Say "  [ok] checksum 匹配 app.tgz ($actual)" Green
 
 $entries = & tar -tzf (Join-Path $work "app.tgz")
-foreach ($need in @("bin/s2print", "etc/cupsd.conf", "etc/cups-files.conf", "systemd/s2print.service", "systemd/s2print-action.service", "systemd/s2print-action.path", "udev/99-s2print.rules",
+foreach ($need in @("bin/cupsprint", "etc/cupsd.conf", "etc/cups-files.conf", "systemd/cupsprint.service", "systemd/cupsprint-action.service", "systemd/cupsprint-action.path", "udev/99-cupsprint.rules",
                     "ui/config", "ui/index.cgi", "ui/index.html", "ui/images/icon-64.png", "ui/images/icon-256.png")) {
     if (-not ($entries -contains $need)) { Fail "app.tgz 缺少 $need" }
 }
@@ -241,7 +241,7 @@ New-Item -ItemType Directory -Force -Path $appX | Out-Null
 & tar -xzf (Join-Path $work "app.tgz") -C $appX
 if ($LASTEXITCODE -ne 0) { Fail "app.tgz 无法解包" }
 $lines = New-Object System.Collections.Generic.List[string]
-$lines.Add("# s2print $Version / $Platform  fpk 内容指纹")
+$lines.Add("# cupsprint $Version / $Platform  fpk 内容指纹")
 $lines.Add("# manifest.checksum (app.tgz md5) = $actual")
 $lines.Add("# 生成时间 = $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')")
 $lines.Add("# 注意: .fpk 的 SHA256 每次打包都会变 (fnpack 写入打包时刻), 追溯请比对本表")
@@ -257,7 +257,7 @@ $contents = "$final.contents.txt"
 
 $sha = (Get-FileHash -LiteralPath $final -Algorithm SHA256).Hash.ToLower()
 $sumFile = "$final.sha256"
-[IO.File]::WriteAllText($sumFile, ("{0}  s2print-{1}-{2}.fpk`n" -f $sha, $Version, $Platform), $Utf8NoBom)
+[IO.File]::WriteAllText($sumFile, ("{0}  cupsprint-{1}-{2}.fpk`n" -f $sha, $Version, $Platform), $Utf8NoBom)
 
 Remove-Item -Recurse -Force -LiteralPath $work
 

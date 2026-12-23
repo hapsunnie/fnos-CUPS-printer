@@ -8,7 +8,7 @@
       },
       {
         "type": "tips",
-        "helpText": "安装过程会：安装 CUPS 与打印驱动、接管 CUPS 配置（原配置自动备份，可一键还原）、创建打印队列、在局域网发布 Bonjour 广播。改动仅限 /etc/cups、/etc/avahi/services/s2print-* 与本应用目录，不触碰存储空间中的任何数据。"
+        "helpText": "安装过程会：安装 CUPS 与打印驱动、接管 CUPS 配置（原配置自动备份，可一键还原）、创建打印队列、在局域网发布 Bonjour 广播。改动仅限 /etc/cups、/etc/avahi/services/cupsprint-* 与本应用目录，不触碰存储空间中的任何数据。"
       },
       {
         "type": "tips",

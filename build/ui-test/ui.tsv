@@ -7,6 +7,6 @@ svc	cups	active
 svc	avahi	active
 svc	port631	2
 svc	mdns	1
-queue	S2-HP-Color_LaserJet_CP1215	HP Color LaserJet CP1215	usb://HP/Color%20LaserJet%20CP1215?serial=SN0000001	空闲	0	foo2zjs:0/ppd/foo2zjs/HP-Color_LaserJet_CP1215.ppd	1	T	F
-queue	S2-Brother-HL-2270DW	Brother HL-2270DW series	usb://Brother/HL-2270DW%20series?serial=SN0000002	打印中	2	brlaser:0/br2270dw.ppd	1	F	T
+queue	CP-HP-Color_LaserJet_CP1215	HP Color LaserJet CP1215	usb://HP/Color%20LaserJet%20CP1215?serial=SN0000001	空闲	0	foo2zjs:0/ppd/foo2zjs/HP-Color_LaserJet_CP1215.ppd	1	T	F
+queue	CP-Brother-HL-2270DW	Brother HL-2270DW series	usb://Brother/HL-2270DW%20series?serial=SN0000002	打印中	2	brlaser:0/br2270dw.ppd	1	F	T
 pending	usb://Samsung/ML-1660%20Series?serial=SN0003	Samsung	ML-1660 Series
