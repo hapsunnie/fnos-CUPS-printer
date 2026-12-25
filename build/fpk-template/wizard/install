@@ -11,6 +11,20 @@
         "helpText": "安装过程会：安装 CUPS 与打印驱动、接管 CUPS 配置（原配置自动备份，可一键还原）、创建打印队列、在局域网发布 Bonjour 广播。改动仅限 /etc/cups、/etc/avahi/services/cupsprint-* 与本应用目录，不触碰存储空间中的任何数据。"
       },
       {
+        "type": "radio",
+        "field": "wizard_ipv6_listen",
+        "label": "631/TCP 监听范围",
+        "initValue": "off",
+        "options": [
+          { "label": "仅 IPv4（推荐，默认）", "value": "off" },
+          { "label": "IPv4 + IPv6", "value": "on" }
+        ]
+      },
+      {
+        "type": "tips",
+        "helpText": "默认只监听 IPv4（Listen 0.0.0.0:631），公网 IPv6 无法直连 631；选「IPv4 + IPv6」才会追加 Listen [::]:631，供纯 IPv6 网络或只有 IPv6 地址的客户端使用。装完也可随时用 cupsprint ipv6 on|off 切换。"
+      },
+      {
         "type": "tips",
         "helpText": "安装完成后把打印机用 USB 连到 NAS 即可自动识别；未连接打印机不影响安装，插上后会自动建队列。"
       }

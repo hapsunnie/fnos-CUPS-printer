@@ -2,6 +2,16 @@
 
 产物一律放在 `dist/`（当前版本）与 `Previous_Versions/<版本>/`（历史版本），每个产物旁边都有 `.sha256`；`.fpk` 另附 `.contents.txt` 逐文件指纹。
 
+## 1.3.1 — 2026-12-25
+
+- **631 监听面收敛为可控项**：`cupsd.conf` 不再用 `Port 631`（该指令等价于同时监听 `0.0.0.0` 与 `[::]`），改为 `cupsprint-listen` 标记段，出厂只写 `Listen 0.0.0.0:631`；IPv6 改由 `CP_LISTEN_IPV6` 控制，默认 `no`。安装向导新增监听范围二选一（`radio` / 字段 `wizard_ipv6_listen` / 默认「仅 IPv4（推荐）」），只有选「IPv4 + IPv6」才追加 `Listen [::]:631`；装完既可在「应用设置」里改这一项，也可用 `cupsprint ipv6 on|off|status` 切换，改完自动渲染配置并跑 `cupsd -t` 自检，自检不过自动回退仅 IPv4。
+- 标记段渲染是幂等的：重复渲染不会叠加 `Listen` 行，也不会残留未注释的 `Port 631`（遇到老配置会就地注释掉）；`restore-conf` 仍按首次安装前的备份整体还原。
+- **应用中心「停止」改为真实回收**：`cmd/main` 的 `stop` 不再是空转，而是调 `cupsprint shutdown` ——先把运行标记 `/var/lib/cupsprint/enabled` 摘掉、`disable --now` 自身的 `cupsprint-health.timer` 与 `cupsprint-action.path`、停掉 `cupsprint-health.service` / `cupsprint-action.service` / `cupsprint-rescan.service` / `cupsprint.service`；`start` 则先 `systemctl start cups`（共享的系统 CUPS 归属不变）再拉起自有单元。系统 `cups.service` 本身不在这条链上被启停。
+- 六个自有单元统一加 `ConditionPathExists=/var/lib/cupsprint/enabled`：停止态下即使设备重启或 USB 热插拔触发 udev，也不会被重新拉起；`status` 以「标记存在且 `cupsprint.service` active」为运行判据，未运行时返回 3，应用中心据此显示停止态，所有拉起动作仍走应用中心。
+- 自检输出补监听面：`cupsprint doctor` 与 `status` 增 `631 地址`、`IPv6 开关` 两行，`ui-snapshot` 的 `meta` 段增 `ipv6` 字段，便于按 `ss -lnt` 直接取证。
+- 载荷文件数不变（`app.tgz` 仍 19 个文件 / 26 条目）。
+- 打包链路改为本机出签名包：`build-fpk.ps1 -Sign` 直接用本机 `fnpack.exe` 与已导入的开发者证书签名（`fnpack cert import` 一次即可，Windows 证书库在 `%APPDATA%\fnpack\certificates\`），不再需要把工程目录送上签名机；旧链路降级为 `-RemoteSign` 应急保留。签名断言抽成统一函数，本机与远端两条链路共用同一套 `META-INF` 与证书 DER 校验。
+
 ## 1.3.0 — 2026-12-23
 
 - **改名 `cupsprint`**：应用标识、命令、安装路径、systemd 单元、Bonjour 服务名、udev 规则、CGI 入口、环境变量前缀统一换代——`s2print` → `cupsprint`、`S2P_*` → `CP_*`、队列前缀 `S2-` → `CP-`、页面状态变量 `S2PRINT_UI_STATE` → `CUPSPRINT_UI_STATE`。落点：`/usr/local/cupsprint`、`/etc/cupsprint/cupsprint.conf`、`/var/lib/cupsprint`、`/var/log/cupsprint`、`cupsprint.service` / `cupsprint-rescan.service` / `cupsprint-health.{service,timer}` / `cupsprint-action.{service,path}`、`/etc/udev/rules.d/99-cupsprint.rules`、`/etc/avahi/services/cupsprint-*.service`。不再保留旧名软链。

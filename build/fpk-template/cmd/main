@@ -1,22 +1,28 @@
 #!/bin/bash
 # cupsprint · 运行状态检查 (ctl_stop=true: 应用中心据此显示运行状态与「打开」)
 # status: 0 = 运行中, 3 = 未运行
+# 边界: start/stop 只启停本应用自有单元(cupsprint.service 与巡检/动作/热插拔重扫链);
+#       系统 cups.service 是共享打印服务, 这里既不停止也不重启。
+
+CP_STATE_DIR=/var/lib/cupsprint
+CP_BIN=/usr/local/cupsprint/bin/cupsprint
 
 case "$1" in
 status)
-    if systemctl is-active --quiet cups.service 2>/dev/null || \
-       systemctl is-active --quiet cups 2>/dev/null; then
+    # 自有单元在线且运行标记在, 才算「运行中」
+    if [ -f "$CP_STATE_DIR/enabled" ] && systemctl is-active --quiet cupsprint.service 2>/dev/null; then
         exit 0
     fi
     exit 3
     ;;
 start)
     systemctl start cups 2>/dev/null
-    [ -x /usr/local/cupsprint/bin/cupsprint ] && /usr/local/cupsprint/bin/cupsprint boot >/dev/null 2>&1
+    [ -x "$CP_BIN" ] && "$CP_BIN" startup >/dev/null 2>&1
     exit 0
     ;;
 stop)
-    # 不做停止: cupsd 为系统服务, 停掉会影响这台机器上所有打印队列
+    # 停止 = 回收自有定时器、动作监视与热插拔重扫链; cupsd 保持运行
+    [ -x "$CP_BIN" ] && "$CP_BIN" shutdown >/dev/null 2>&1
     exit 0
     ;;
 *)

@@ -1,5 +1,6 @@
 [Unit]
 Description=cupsprint 队列健康巡检定时器(每 5 分钟)
+ConditionPathExists=/var/lib/cupsprint/enabled
 
 [Timer]
 OnBootSec=3min

@@ -1,4 +1,4 @@
-# cupsprint 1.3.0
+# cupsprint 1.3.1
 
 把一台没有网口、也不会 AirPrint 的 USB 打印机，变成同一网段里 iPhone / Android
 可以直接点"打印"的网络打印机。
@@ -9,8 +9,9 @@ Bonjour 记录（`_ipp._tcp` + `_universal._sub` 子类型给 iOS，`_ipps._tcp`
 ## 安装
 
 ```bash
-sudo chmod +x cupsprint-1.3.0.run
-sudo ./cupsprint-1.3.0.run
+sudo chmod +x cupsprint-1.3.1.run
+sudo ./cupsprint-1.3.1.run
+# 需要 IPv6 客户端时: sudo ./cupsprint-1.3.1.run --ipv6 on
 ```
 
 安装完成后：
@@ -39,6 +40,8 @@ cupsprint test       # 打一张测试页
 | `cupsprint del <队列>` | 删除队列 |
 | `cupsprint mdns` | 重发 Bonjour 广播 |
 | `cupsprint tls on\|off` | 开关 ipps://（Android 新版需要） |
+| `cupsprint ipv6 on\|off\|status` | 631 是否额外监听 `[::]:631`（默认只监听 IPv4） |
+| `cupsprint startup` / `shutdown` | 应用中心启停时调用：拉起 / 回收自有单元，不动系统 `cups.service` |
 | `cupsprint restore-conf` | 恢复安装前的 CUPS 配置 |
 | `cupsprint uninstall` | 卸载（保留其它非本系统的队列） |
 
@@ -108,7 +111,8 @@ cupsprint ui-snapshot   # 手动刷新页面数据源 /var/lib/cupsprint/ui.tsv
 ## 边界
 
 - 不碰数据盘（`/vol1` 等），全部写入系统分区与 `/var`。
-- 只允许同网段（`@LOCAL`）访问 631，不向公网暴露。
+- 只允许同网段（`@LOCAL`）访问 631，不向公网暴露；`cupsd` 出厂只监听 IPv4（`Listen 0.0.0.0:631`），IPv6 需显式打开（`cupsprint ipv6 on` 或安装向导开关）。
+- 应用中心「停止」只回收应用自有的重扫 / 巡检 / 动作链与运行标记；系统 `cups.service` 是共享服务，不由应用启停。停止态下重启或热插拔都不会把自有单元拉起。
 - 卸载不会删除你自己创建的其它打印队列。
 - 闭源主机渲染机型（Canon CAPT / UFR II 等）只有 Windows/macOS 厂商驱动，包装库在
   arm64 与 x86_64 上都没有可用实现，会建 raw 队列并明确提示，需要换机型或用带驱动的客户端。

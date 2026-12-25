@@ -1,6 +1,7 @@
 [Unit]
 Description=cupsprint 页面动作目录监视
 Documentation=file:/usr/local/cupsprint/README.md
+ConditionPathExists=/var/lib/cupsprint/enabled
 
 [Path]
 PathExistsGlob=/var/lib/cupsprint/action/q/*.req

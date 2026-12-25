@@ -64,11 +64,27 @@
   <h1>cupsprint 版本变更记录</h1>
   <p class="sub">把 USB 打印机变成 AirPrint / IPP 网络打印机。每一版都保留在 <code>dist/</code>，可随时用 <code>sha256sum -c</code> 复核。</p>
   <div class="meta">
-    <span class="chip">当前版本 <b>1.3.0</b></span>
+    <span class="chip">当前版本 <b>1.3.1</b></span>
     <span class="chip">产物 <b>.run + .fpk</b></span>
     <span class="chip">平台 <b>全平台 · x86_64 + arm64 · fnOS / Debian 12</b></span>
   </div>
 </header>
+
+<section>
+  <h2><span class="num">1.3.1</span>631 只开 IPv4，停止真正回收：把「共享 CUPS」的边界划清</h2>
+  <p>这一版只做两件收口的事，都不改打印链路本身：一是 631 的暴露面，二是应用中心「停止」的语义。</p>
+  <ul>
+    <li><b>631 默认只监听 IPv4</b>：CUPS 的 <code>Port 631</code> 是「把 631 开到所有地址」的简写，等价于同时写 <code>0.0.0.0</code> 与 <code>[::]</code>，设备只要有 IPv6 地址，631 就落在公网可达面上。本版改为自己托管一段带标记的 <code>Listen</code> 配置，出厂只写 <code>Listen 0.0.0.0:631</code>；IPv6 由 <code>CP_LISTEN_IPV6</code> 决定，默认关。</li>
+    <li><b>IPv6 由安装向导的监听范围决定</b>：二选一默认选中「仅 IPv4（推荐）」，选「IPv4 + IPv6」才追加 <code>Listen [::]:631</code>，并真实作用到 <code>cupsd</code>。装完还能在「应用设置」里改同一项，或用 <code>cupsprint ipv6 on|off|status</code> 随时切换，改完自动重渲染并跑 <code>cupsd -t</code> 自检，自检不过自动回退仅 IPv4，不会把 CUPS 弄成起不来。</li>
+    <li><b>渲染幂等</b>：重复执行不叠加 <code>Listen</code> 行；老配置里残留的 <code>Port 631</code> 会被就地注释掉。</li>
+    <li><b>停止 = 回收自有后台任务</b>：应用中心点「停止」时，先摘掉运行标记 <code>/var/lib/cupsprint/enabled</code>，再 <code>disable --now</code> 自带的 <code>cupsprint-health.timer</code> 与 <code>cupsprint-action.path</code>，随后停掉 <code>cupsprint-health.service</code> / <code>cupsprint-action.service</code> / <code>cupsprint-rescan.service</code> / <code>cupsprint.service</code>；「启动」则先起系统 <code>cups</code> 再把自有单元拉回来。</li>
+    <li><b>共享 CUPS 不被应用开关带走</b>：系统 <code>cups.service</code> 不属于本应用，该机上其它打印队列靠它，停止链路里不出现对它的启停；所有拉起入口仍走应用中心。</li>
+    <li><b>停止态不会被“自己爬起来”</b>：六个自有单元统一带 <code>ConditionPathExists=/var/lib/cupsprint/enabled</code>，停止后即便设备重启、或 USB 热插拔触发 udev，也因条件不满足直接跳过。</li>
+    <li><b>可取证</b>：<code>cupsprint doctor</code> / <code>status</code> 增「631 地址」「IPv6 开关」两行，<code>ui-snapshot</code> 的 <code>meta</code> 段增 <code>ipv6</code> 字段，按 <code>ss -lnt</code> 能直接对照。</li>
+    <li><b>载荷不变</b>：<code>app.tgz</code> 仍 19 个文件 / 26 条目，三平台包只差 <code>manifest</code> 的平台行。</li>
+  </ul>
+  <p style="color:var(--ink3);font-size:14px">验证边界：监听段渲染在构建机对四种输入（默认关 / 打开 IPv6 / 关回 IPv4 / 原生 <code>Port 631</code> 配置）实测幂等且结果正确；停止/启动分支为静态校验（无 <code>systemctl stop cups</code>，自有单元逐个 <code>disable --now</code>），真机上的 <code>ss -lnt</code> 与单元状态复验随本版装机一并做。</p>
+</section>
 
 <section>
   <h2><span class="num">1.3.0</span>改名 cupsprint：从「S2 的打印插件」到通用 CUPS 打印服务</h2>
@@ -148,6 +164,10 @@
     <table>
       <thead><tr><th style="width:88px">版本</th><th style="width:150px">产物</th><th style="width:110px">大小</th><th>SHA256</th></tr></thead>
       <tbody>
+        <tr><td>1.3.1</td><td><code>.run</code></td><td>84,343 B</td><td class="hash">9296ded06063bc8368687e623f899cb9b23b22441d7d45e420412d9c1835558d</td></tr>
+        <tr><td>1.3.1</td><td><code>-all.fpk</code> 签名</td><td>58,302 B</td><td class="hash">5d78f38de1b222095e1ee346c9acb4a3a502e4541ecab41cb7e6c5c2d9ef4698</td></tr>
+        <tr><td>1.3.1</td><td><code>-x86.fpk</code> 签名</td><td>58,301 B</td><td class="hash">a7e9e5d920fbb04792bb7ce03779d292322547369e777b090b5825bf11ca58a2</td></tr>
+        <tr><td>1.3.1</td><td><code>-arm.fpk</code> 签名</td><td>58,302 B</td><td class="hash">4eab62b2c156c616b04b035b5f09dbacec11063028848f10290ea9fef87dc7ec</td></tr>
         <tr><td>1.3.0</td><td><code>.run</code></td><td>76,015 B</td><td class="hash">8c1ff69904ade73848a9497bcf8aef34f62e7cbf7ccf512f444ecb0e41b66d3f</td></tr>
         <tr><td>1.3.0</td><td><code>-all.fpk</code> 签名</td><td>53,688 B</td><td class="hash">97fc59aa485ef3bcdd632a0770bb2f8d31033b45b9415c29da0ea60c0dc6498f</td></tr>
         <tr><td>1.3.0</td><td><code>-x86.fpk</code> 签名</td><td>53,698 B</td><td class="hash">eb9da6d5e00841f4f85ceeb892e74a824fecc8e9d7d318cf72a5b9e3c9070844</td></tr>

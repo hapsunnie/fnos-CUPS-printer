@@ -21,7 +21,14 @@ LOG="$VAR/install.log"
     chmod +x /usr/local/cupsprint/bin/cupsprint || exit 1
     chmod +x /usr/local/cupsprint/ui/index.cgi 2>/dev/null
 
-    /usr/local/cupsprint/bin/cupsprint __install --yes
+    # 安装向导的 IPv6 开关(switch, 默认关): 只有明确打开才累计 IPv6 监听
+    IPV6_ARG="--ipv6 off"
+    case "${wizard_ipv6_listen:-}" in
+        true|True|TRUE|1|yes|on) IPV6_ARG="--ipv6 on" ;;
+    esac
+    echo "== 631 监听: $IPV6_ARG  (向导 wizard_ipv6_listen='${wizard_ipv6_listen:-}')"
+
+    /usr/local/cupsprint/bin/cupsprint __install --yes $IPV6_ARG
 } 2>&1 | tee -a "$LOG"
 
 exit ${PIPESTATUS[0]}

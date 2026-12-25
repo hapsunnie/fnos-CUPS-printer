@@ -3,6 +3,7 @@ Description=cupsprint 页面动作执行器（白名单）
 Documentation=file:/usr/local/cupsprint/README.md
 After=cups.service avahi-daemon.service
 StartLimitIntervalSec=0
+ConditionPathExists=/var/lib/cupsprint/enabled
 
 [Service]
 Type=oneshot

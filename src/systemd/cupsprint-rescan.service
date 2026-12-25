@@ -2,6 +2,7 @@
 Description=cupsprint 打印机热插拔重扫
 After=cups.service
 StartLimitIntervalSec=0
+ConditionPathExists=/var/lib/cupsprint/enabled
 
 [Service]
 Type=oneshot

@@ -1,6 +1,7 @@
 [Unit]
 Description=cupsprint 队列健康巡检
 After=cups.service avahi-daemon.service
+ConditionPathExists=/var/lib/cupsprint/enabled
 
 [Service]
 Type=oneshot

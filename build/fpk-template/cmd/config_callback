@@ -1,6 +1,15 @@
 #!/bin/bash
-# cupsprint · 配置向导提交后: 重新发布广播让配置生效
+# cupsprint · 配置向导提交后: 应用 631 监听范围，再重发布广播
 
-[ -x /usr/local/cupsprint/bin/cupsprint ] && /usr/local/cupsprint/bin/cupsprint mdns >/dev/null 2>&1
+v="${wizard_ipv6_listen:-}"
+case "$v" in
+    on|ON|On|yes|YES|Yes|true|TRUE|True|1) mode=on ;;
+    *) mode=off ;;
+esac
+
+if [ -x /usr/local/cupsprint/bin/cupsprint ]; then
+    /usr/local/cupsprint/bin/cupsprint ipv6 "$mode" >/dev/null 2>&1
+    /usr/local/cupsprint/bin/cupsprint mdns >/dev/null 2>&1
+fi
 
 exit 0

@@ -1,7 +1,7 @@
 #!/bin/bash
 # shellcheck shell=bash
 # =============================================================================
-#  cupsprint 1.3.0
+#  cupsprint 1.3.1
 #  把一台"不会上网"的 USB 打印机，变成 iOS/Android 可以直接打印的网络打印机
 #  组成: CUPS(IPP 服务端) + cups-filters(URF/PWG 转换) + avahi(Bonjour 广播)
 #  目标平台: fnOS(Debian 12 bookworm) / x86_64 + arm64
@@ -12,7 +12,7 @@
 #    3. 不碰数据盘 /vol1 /vol2 ..., 全部落在系统分区与 /var
 # =============================================================================
 
-CP_VER="1.3.0"
+CP_VER="1.3.1"
 CP_HOME="/usr/local/cupsprint"
 CP_ETC="/etc/cupsprint"
 CP_CONF="$CP_ETC/cupsprint.conf"
@@ -24,9 +24,11 @@ CP_PREFIX="cupsprint-"
 DRY=0
 ASSUME_YES=0
 OFFLINE_DIR=""
+IPV6_ARG=""                   # 安装时由向导传入: yes|no, 空表示不改现有配置
 
 # ---- 默认配置(可被 /etc/cupsprint/cupsprint.conf 覆盖) --------------------------
 CP_QUEUE_PREFIX="CP"
+CP_LISTEN_IPV6="no"           # yes: 631 同时监听 [::]; no: 只监听 IPv4 全地址
 CP_INCLUDE_NETWORK="no"       # yes: 顺带把局域网 IPP/9100 打印机也纳入
 CP_ENABLE_IPPUSB="auto"       # auto|on|off  IPP-over-USB 直通(driverless)
 CP_ENABLE_TLS="auto"          # auto|on|off  ipps:// 631 (Android 新版需要)
@@ -69,13 +71,25 @@ need_root() { [ "$(id -u)" = "0" ] || die "需要 root 权限: sudo $0 $*"; }
 load_conf() {
   # shellcheck disable=SC1090
   [ -f "$CP_CONF" ] && . "$CP_CONF"
-  export CP_QUEUE_PREFIX CP_INCLUDE_NETWORK CP_ENABLE_IPPUSB CP_ENABLE_TLS \
+  export CP_QUEUE_PREFIX CP_LISTEN_IPV6 CP_INCLUDE_NETWORK CP_ENABLE_IPPUSB CP_ENABLE_TLS \
          CP_MDNS_MODE CP_AUTO_PROVISION CP_RAW_POLICY CP_URF \
          CP_HEALTH_CANCEL_STUCK CP_STUCK_MINUTES CP_ADVERTISE_ALL \
          CP_WEB_ACTIONS CP_ACTION_DIR CP_ACTION_TTL
 }
 
 have() { command -v "$1" >/dev/null 2>&1; }
+
+conf_set() { # conf_set <KEY> <VALUE>  写回 /etc/cupsprint/cupsprint.conf
+  local k="$1" v="$2"
+  [ -n "$k" ] || return 1
+  [ -f "$CP_CONF" ] || return 1
+  if grep -qE "^[[:space:]]*${k}=" "$CP_CONF" 2>/dev/null; then
+    sed -i "s|^[[:space:]]*${k}=.*|${k}=\"${v}\"|" "$CP_CONF" || return 1
+  else
+    printf '\n%s="%s"\n' "$k" "$v" >> "$CP_CONF" || return 1
+  fi
+  return 0
+}
 
 # =============================================================================
 #  基础工具
@@ -710,12 +724,76 @@ backup_cups() {
   log "原 CUPS 配置已备份到 $d"
 }
 
+# ---- 631 监听地址 -------------------------------------------------------------
+# CUPS 的 `Port 631` 等价于 0.0.0.0 与 [::] 同时监听, 会把 631 一并开到公网 IPv6。
+# 改成显式 Listen 段, 由 CP_LISTEN_IPV6 决定是否追加 IPv6 那条, 默认只有 IPv4。
+CP_LISTEN_TAG_B="# >>> cupsprint-listen"
+CP_LISTEN_TAG_E="# <<< cupsprint-listen"
+
+listen_v6() {
+  case "${CP_LISTEN_IPV6:-no}" in
+    yes|on|true|1) printf 'yes';;
+    *) printf 'no';;
+  esac
+}
+
+listen_block() {
+  printf 'Listen 0.0.0.0:631\n'
+  [ "$(listen_v6)" = "yes" ] && printf 'Listen [::]:631\n'
+}
+
+render_listen() { # render_listen [cupsd.conf]
+  local f="${1:-/etc/cups/cupsd.conf}" blk tmp
+  [ -f "$f" ] || return 1
+  # 文件里没有标记(例如用户自己改过)时, 先在末尾补一对空标记再插入
+  if ! grep -qxF "$CP_LISTEN_TAG_B" "$f"; then
+    printf '\n%s\n%s\n' "$CP_LISTEN_TAG_B" "$CP_LISTEN_TAG_E" >> "$f" || return 1
+  fi
+  blk=$(mktemp) || return 1
+  tmp=$(mktemp) || { rm -f "$blk"; return 1; }
+  listen_block > "$blk"
+  if ! awk -v b="$CP_LISTEN_TAG_B" -v e="$CP_LISTEN_TAG_E" -v blkf="$blk" '
+        $0 == b { print b; while ((getline l < blkf) > 0) print l; close(blkf); print e; skip=1; next }
+        $0 == e { skip=0; next }
+        skip != 1 { print }
+      ' "$f" > "$tmp"; then
+    rm -f "$blk" "$tmp"; return 1
+  fi
+  # 残留的 `Port 631` 与 Listen 等价, 会绕开开关, 一律停用
+  sed -i 's|^Port[[:space:]]\{1,\}631[[:space:]]*$|# Port 631 由 cupsprint 的 Listen 段取代|' "$tmp"
+  cat "$tmp" > "$f"
+  rm -f "$blk" "$tmp"
+  return 0
+}
+
+listen_report() { # 当前 631 的监听地址, 空格分隔
+  (ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null) | awk '$4 ~ /:631$/ {print $4}' | sort -u | tr '\n' ' '
+}
+
+apply_listen() { # 渲染 Listen 段 + cupsd 配置自检, 自检不过退回仅 IPv4
+  local f=/etc/cups/cupsd.conf
+  if [ "$DRY" = "1" ]; then
+    info "631 监听: 0.0.0.0:631$([ "$(listen_v6)" = yes ] && printf ' + [::]:631' || printf ' (未开 IPv6)')"
+    return 0
+  fi
+  render_listen "$f" || { warn "写入 Listen 段失败, 保持 CUPS 原有配置"; return 1; }
+  if have cupsd && ! cupsd -t >/dev/null 2>&1; then
+    warn "cupsd 配置自检未通过, 回退为仅 IPv4 监听"
+    CP_LISTEN_IPV6="no"
+    render_listen "$f"
+    cupsd -t >/dev/null 2>&1 || warn "cupsd 配置仍异常, 详见 /var/log/cups/error_log"
+  fi
+  return 0
+}
+
 write_cups_conf() {
   run install -m 0644 "$CP_HOME/etc/cupsd.conf" /etc/cups/cupsd.conf
   run install -m 0640 "$CP_HOME/etc/cups-files.conf" /etc/cups/cups-files.conf
   run chown root:lp /etc/cups/cups-files.conf 2>/dev/null || true
-  # 保存一份"出厂态"供 restore-conf 用
-  run install -m 0644 "$CP_HOME/etc/cupsd.conf" "$CP_HOME/etc/cupsd.conf.factory"
+  # Listen 段按 CP_LISTEN_IPV6 现场渲染(出厂文件里只有 IPv4 那条)
+  apply_listen
+  # 保存一份"出厂态"供 restore-conf 用: 与生效配置同构, 含同一份 Listen 段
+  run install -m 0644 /etc/cups/cupsd.conf "$CP_HOME/etc/cupsd.conf.factory"
 }
 
 start_cups() {
@@ -735,6 +813,44 @@ start_cups() {
   return 1
 }
 
+app_enable() { # 应用进入「运行」态: 落标记 -> 起自有单元。系统 cups.service 只依赖, 不接管
+  run mkdir -p "$CP_STATE"
+  if [ "$DRY" = "1" ]; then
+    info "落标记 $CP_STATE/enabled; 启动 cupsprint.service / cupsprint-health.timer / cupsprint-action.path"
+    return 0
+  fi
+  : > "$CP_STATE/enabled"
+  run systemctl enable cupsprint.service
+  run systemctl start cupsprint.service
+  run systemctl enable --now cupsprint-health.timer
+  run systemctl enable --now cupsprint-action.path
+  return 0
+}
+
+app_disable() { # 应用进入「停止」态: 回收自有后台任务与独立启动链(udev 热插拔), 不碰共享的 cups.service
+  run rm -f "$CP_STATE/enabled"
+  run systemctl disable --now cupsprint-health.timer
+  run systemctl disable --now cupsprint-action.path
+  run systemctl stop cupsprint-health.service
+  run systemctl stop cupsprint-action.service
+  run systemctl stop cupsprint-rescan.service
+  run systemctl stop cupsprint.service
+  return 0
+}
+
+cmd_startup() {
+  need_root; load_conf
+  app_enable
+  log "cupsprint 已启动: 自有单元在线, 系统 CUPS 未重启"
+}
+
+cmd_shutdown() {
+  need_root
+  load_conf
+  app_disable
+  log "cupsprint 已停止: 巡检定时器/动作监视/热插拔重扫均已回收, 系统 CUPS 未改动"
+}
+
 install_units() {
   local f b
   for f in "$CP_HOME"/systemd/*.service "$CP_HOME"/systemd/*.timer "$CP_HOME"/systemd/*.path; do
@@ -747,13 +863,12 @@ install_units() {
   run udevadm control --reload-rules 2>/dev/null || true
   run systemctl enable cupsprint.service
   run systemctl enable cupsprint-health.timer
-  run systemctl start cupsprint-health.timer
   if [ "$DRY" != "1" ]; then
     mkdir -p "$CP_ACTION_DIR/q" 2>/dev/null
     chmod 0733 "$CP_ACTION_DIR" "$CP_ACTION_DIR/q" 2>/dev/null
   fi
   run systemctl enable cupsprint-action.path
-  run systemctl start cupsprint-action.path
+  # 定时器/监视器在 app_enable 里随「运行标记」一起启动, 保证停止态重启后不被拉起
   log "systemd 单元与 udev 规则已就位"
 }
 
@@ -854,6 +969,13 @@ cmd_install() {
       run touch "$CP_ETC/.web-actions-1.2.1"
     fi
   fi
+  # IPv6 监听开关: 向导显式给值(安装)则落值; 没有给值(升级)则沿用, 缺键时补上
+  if [ -n "$IPV6_ARG" ]; then
+    CP_LISTEN_IPV6="$IPV6_ARG"
+    if [ "$DRY" = "1" ]; then info "631 IPv6 监听: $CP_LISTEN_IPV6"; else conf_set CP_LISTEN_IPV6 "$CP_LISTEN_IPV6"; fi
+  elif ! grep -q '^[[:space:]]*CP_LISTEN_IPV6=' "$CP_CONF" 2>/dev/null; then
+    if [ "$DRY" = "1" ]; then info "补写 CP_LISTEN_IPV6=\"$CP_LISTEN_IPV6\""; else conf_set CP_LISTEN_IPV6 "$CP_LISTEN_IPV6"; fi
+  fi
   backup_cups
 
   step "4/8 写入 CUPS 配置并启动"
@@ -876,6 +998,7 @@ cmd_install() {
 
   run mkdir -p "$CP_LOGDIR"
   mark_done
+  app_enable
   ui_snapshot >/dev/null 2>&1 || true
   echo
   print_summary
@@ -915,10 +1038,8 @@ cmd_uninstall() {
   local purge=0
   [ "$1" = "--purge" ] && purge=1
   step "停止并移除 cupsprint 单元"
-  run systemctl disable --now cupsprint-health.timer 2>/dev/null
-  run systemctl disable --now cupsprint-action.path 2>/dev/null
-  run systemctl disable --now cupsprint.service 2>/dev/null
-  run systemctl stop cupsprint-rescan.service 2>/dev/null
+  app_disable
+  run systemctl disable cupsprint.service
   run rm -f /etc/systemd/system/cupsprint.service /etc/systemd/system/cupsprint-health.service \
            /etc/systemd/system/cupsprint-health.timer /etc/systemd/system/cupsprint-rescan.service \
            /etc/systemd/system/cupsprint-action.service /etc/systemd/system/cupsprint-action.path
@@ -1059,6 +1180,7 @@ cmd_status() {
   fi
   echo "cupsd : $(systemctl is-active cups 2>/dev/null)"
   echo "avahi : $(systemctl is-active avahi-daemon 2>/dev/null)"
+  echo "631   : $(listen_report)   IPv6=$(listen_v6)"
   echo "广播  : $([ -n "$(ls "$CP_AVAHI"/${CP_PREFIX}*.service 2>/dev/null)" ] && echo "$(ls "$CP_AVAHI"/${CP_PREFIX}*.service 2>/dev/null | wc -l) 个服务" || echo 无)"
 }
 
@@ -1071,6 +1193,8 @@ cmd_doctor() {
   echo "cupsd       : $(systemctl is-active cups 2>/dev/null)   $(cupsd -v 2>/dev/null | head -1)"
   echo "avahi       : $(systemctl is-active avahi-daemon 2>/dev/null)"
   echo "631 监听    : $( (ss -lntp 2>/dev/null || netstat -lntp 2>/dev/null) | grep -c ':631 ')"
+  echo "631 地址    : $(listen_report)"
+  echo "IPv6 开关   : $(listen_v6)  (CP_LISTEN_IPV6, no = 仅 IPv4)"
   echo "5353 监听   : $( (ss -lntup 2>/dev/null || netstat -lntup 2>/dev/null) | grep -c ':5353 ')"
   echo "urftopdf    : $([ -x /usr/lib/cups/filter/urftopdf ] && echo 有 || echo 缺失)"
   echo "根分区可用  : $(( $(df -Pk / | awk 'NR==2{print $4}') / 1024 )) MB"
@@ -1453,6 +1577,7 @@ ui_snapshot() {
     printf 'meta\thost\t%s\n' "$(hostname 2>/dev/null)"
     printf 'meta\tip\t%s\n' "$(local_ipv4)"
     printf 'meta\ttls\t%s\n' "$(tls_enabled && echo on || echo off)"
+    printf 'meta\tipv6\t%s\n' "$(listen_v6)"
     printf 'meta\tactions\t%s\n' "${CP_WEB_ACTIONS:-safe}"
     printf 'svc\tcups\t%s\n' "$(systemctl is-active cups 2>/dev/null || echo unknown)"
     printf 'svc\tavahi\t%s\n' "$(systemctl is-active avahi-daemon 2>/dev/null || echo unknown)"
@@ -1501,6 +1626,38 @@ ui_snapshot() {
 cmd_ui_snapshot() { load_conf; ui_snapshot || return 0; return 0; }
 
 
+cmd_ipv6() { # 631 的 IPv6 监听开关(安装向导的同一项, 装完可用命令改)
+  case "${1:-status}" in
+    on|yes|off|no)
+      need_root; load_conf
+      case "$1" in on|yes) CP_LISTEN_IPV6="yes";; *) CP_LISTEN_IPV6="no";; esac
+      if [ "$DRY" != "1" ]; then
+        conf_set CP_LISTEN_IPV6 "$CP_LISTEN_IPV6" || warn "写 $CP_CONF 失败, 仅本次生效"
+      fi
+      apply_listen
+      if [ "$DRY" = "1" ]; then return 0; fi
+      systemctl restart cups 2>/dev/null
+      local i
+      for i in $(seq 1 20); do
+        curl -s -o /dev/null --max-time 2 http://127.0.0.1:631/ && break
+        sleep 0.5
+      done
+      log "631 监听: $(listen_report)"
+      if [ "$(listen_v6)" = "yes" ]; then
+        (ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null) | grep -q '\[::\]:631' \
+          || warn "IPv6 监听未生效(内核可能未启用 IPv6), 详见 /var/log/cups/error_log"
+      fi
+      ui_snapshot >/dev/null 2>&1 || true
+      ;;
+    status|"")
+      load_conf
+      echo "CP_LISTEN_IPV6 = $(listen_v6)   (yes = 631 同时监听 IPv6)"
+      echo "实际监听       : $(listen_report)"
+      ;;
+    *) echo "用法: cupsprint ipv6 on|off|status" ;;
+  esac
+}
+
 cmd_tls() {
   need_root; load_conf
   case "$1" in
@@ -1540,6 +1697,8 @@ cupsprint $CP_VER — USB 打印机 -> AirPrint / Mopria 网络打印机
   cupsprint mdns                   重发 Bonjour 广播
   cupsprint ui-snapshot            刷新内嵌页面用的状态快照
   cupsprint tls on|off             开关 ipps://
+  cupsprint ipv6 on|off|status     631 是否同时监听 IPv6 (默认 off, 仅 IPv4)
+  cupsprint startup|shutdown       等价于应用中心的启动/停止(自启链不会被绕开)
   cupsprint explain                打印选型推演
   cupsprint restore-conf           恢复安装前的 CUPS 配置
   cupsprint version
@@ -1560,6 +1719,7 @@ main() {
           --dry-run) DRY=1; shift;;
           --yes|-y) ASSUME_YES=1; shift;;
           --offline-dir) OFFLINE_DIR="$2"; shift 2;;
+          --ipv6) case "$2" in on|yes|true|1) IPV6_ARG="yes";; off|no|false|0) IPV6_ARG="no";; *) warn "忽略无效 --ipv6 值: $2";; esac; shift 2;;
           *) warn "忽略未知参数: $1"; shift;;
         esac
       done
@@ -1570,6 +1730,9 @@ main() {
     doctor) cmd_doctor;;
     rescan) cmd_rescan;;
     boot) cmd_boot;;
+    startup) cmd_startup;;
+    shutdown) cmd_shutdown;;
+    ipv6) cmd_ipv6 "$@";;
     health) cmd_health;;
     add) cmd_add "$@";;
     del) cmd_del "$@";;

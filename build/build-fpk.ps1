@@ -1,14 +1,16 @@
 # =============================================================================
 #  cupsprint fpk 打包器  —  把 src/ 内容打进 fnOS 应用包 (.fpk)
-#  用法:  pwsh -File build\build-fpk.ps1 -Version 1.3.0 -Platform all|x86|arm [-Sign]
+#  用法:  pwsh -File build\build-fpk.ps1 -Version 1.3.1 -Platform all|x86|arm [-Sign] [-RemoteSign]
 #  产物:  dist\cupsprint-<ver>-<platform>.fpk  +  .sha256  +  .contents.txt
-#  -Sign:  工程目录送上 NAS，由 root 的开发者证书签名（需 $env:NAS_PASS）
+#  -Sign:       用本机 fnpack.exe 与已导入的开发者证书签名（默认签名通道，不依赖 NAS）
+#  -RemoteSign: 旧通道，工程目录送上 NAS 由 root 证书签名（需 $env:NAS_PASS），仅应急保留
 # =============================================================================
 [CmdletBinding()]
 param(
-    [string]$Version  = "1.3.0",
+    [string]$Version  = "1.3.1",
     [string]$Platform = "arm",
     [switch]$Sign,
+    [switch]$RemoteSign,
     [string]$Nas      = "admin@192.168.1.251",
     [string]$NasTmp   = "/tmp/cupsprint-sign"
 )
@@ -39,7 +41,49 @@ function Copy-Lf([string]$from, [string]$to) {
     Write-Lf $to $t
 }
 
-# --- 开发者证书签名：把工程目录送上 NAS，用 root 证书 fnpack build -------------
+# --- 签名痕迹硬断言：没有 META-INF 或证书指纹对不上，就当没签上 -------------
+function Assert-Signed([string]$fpk) {
+    $chk = Join-Path $env:TEMP ("cupsprint-sig-" + [guid]::NewGuid().ToString("N").Substring(0, 6))
+    New-Item -ItemType Directory -Force -Path $chk | Out-Null
+    try {
+        & tar -xf $fpk -C $chk 2>&1 | Out-Null
+        foreach ($f in @("META-INF\signature.json", "META-INF\checksums.json", "META-INF\developer.crt")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $chk $f))) { Fail "签名包缺少 $f，视为未签名" }
+        }
+        $sig = [IO.File]::ReadAllText((Join-Path $chk "META-INF\signature.json"))
+        $algo = ([regex]::Match($sig, '"algorithm"\s*:\s*"([^"]+)"')).Groups[1].Value
+        $sigCert = ([regex]::Match($sig, '"certificate_sha256"\s*:\s*"([0-9a-fA-F]+)"')).Groups[1].Value.ToLower()
+        # 包内 developer.crt 是 PEM，signature.json 记的是证书 DER 指纹，必须按 DER 比
+        $crtObj = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2((Join-Path $chk "META-INF\developer.crt"))
+        $sha256 = [System.Security.Cryptography.SHA256]::Create()
+        $derSha = -join ($sha256.ComputeHash($crtObj.RawData) | ForEach-Object { $_.ToString("x2") })
+        if ($derSha -ne $sigCert) { Fail "证书指纹与 signature.json 不一致: 包内=$derSha 声明=$sigCert" }
+        Say ("  [ok] 已签名: 算法={0} 证书(DER) sha256={1} {2}→{3}" -f $algo, $derSha.Substring(0, 16), $crtObj.NotBefore.ToString("yyyy-MM-dd"), $crtObj.NotAfter.ToString("yyyy-MM-dd")) Green
+    } finally {
+        Remove-Item -Recurse -Force -LiteralPath $chk -ErrorAction SilentlyContinue
+    }
+}
+
+# --- 本机证书签名：fnpack.exe 直接读 %APPDATA%\fnpack\certificates -----------------
+function Invoke-LocalSign([string]$StageDir) {
+    $status = (& $Fnpack cert status 2>&1 | Out-String)
+    if ($status -notmatch "certificate is ready") {
+        Say $status.Trim() DarkGray
+        Fail "本机没有可用的开发者证书，先执行: fnpack cert import -key .\developer.key -crt .\developer.crt"
+    }
+    Push-Location $Root
+    try {
+        $out = & $Fnpack build -d $StageDir 2>&1
+    } finally { Pop-Location }
+    $out | ForEach-Object { Say "    $_" DarkGray }
+    if ($LASTEXITCODE -ne 0) { Fail "本机 fnpack build（签名）失败" }
+    $produced = Join-Path $Root "cupsprint.fpk"
+    if (-not (Test-Path -LiteralPath $produced)) { Fail "未生成 cupsprint.fpk" }
+    Assert-Signed $produced
+    return $produced
+}
+
+# --- 旧通道：工程目录送上 NAS，用 root 证书 fnpack build -------------------------
 #  证书用 `sudo fnpack cert import` 导在 root 名下（~/.config/fnpack/certificates），
 #  只有 root 可见，所以远端必须 sudo；私钥不落到数据盘，临时目录用 /tmp。
 function Invoke-RemoteSign([string]$StageDir) {
@@ -87,22 +131,7 @@ function Invoke-RemoteSign([string]$StageDir) {
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $signed)) { Fail "取回签名包失败" }
 
         # 签名痕迹硬断言: 没有 META-INF 就当没签上
-        $chk = Join-Path $env:TEMP ("s2sig-" + [guid]::NewGuid().ToString("N").Substring(0, 6))
-        New-Item -ItemType Directory -Force -Path $chk | Out-Null
-        & tar -xf $signed -C $chk 2>&1 | Out-Null
-        foreach ($f in @("META-INF\signature.json", "META-INF\checksums.json", "META-INF\developer.crt")) {
-            if (-not (Test-Path -LiteralPath (Join-Path $chk $f))) { Fail "签名包缺少 $f，视为未签名" }
-        }
-        $sig = [IO.File]::ReadAllText((Join-Path $chk "META-INF\signature.json"))
-        $algo = ([regex]::Match($sig, '"algorithm"\s*:\s*"([^"]+)"')).Groups[1].Value
-        $sigCert = ([regex]::Match($sig, '"certificate_sha256"\s*:\s*"([0-9a-fA-F]+)"')).Groups[1].Value.ToLower()
-        # 包内 developer.crt 是 PEM，signature.json 记的是证书 DER 指纹，必须按 DER 比
-        $crtObj = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2((Join-Path $chk "META-INF\developer.crt"))
-        $sha256 = [System.Security.Cryptography.SHA256]::Create()
-        $derSha = -join ($sha256.ComputeHash($crtObj.RawData) | ForEach-Object { $_.ToString("x2") })
-        if ($derSha -ne $sigCert) { Fail "证书指纹与 signature.json 不一致: 包内=$derSha 声明=$sigCert" }
-        Say ("  [ok] 已签名: 算法={0} 证书(DER) sha256={1} {2}→{3}" -f $algo, $derSha.Substring(0, 16), $crtObj.NotBefore.ToString("yyyy-MM-dd"), $crtObj.NotAfter.ToString("yyyy-MM-dd")) Green
-        Remove-Item -Recurse -Force -LiteralPath $chk
+        Assert-Signed $signed
 
         return $signed
     } finally {
@@ -135,6 +164,7 @@ Write-Lf (Join-Path $FpkDir "manifest") $mf
 Copy-Lf (Join-Path $TplDir "config\privilege") (Join-Path $FpkDir "config\privilege")
 Copy-Lf (Join-Path $TplDir "config\resource")  (Join-Path $FpkDir "config\resource")
 Copy-Lf (Join-Path $TplDir "wizard\install")   (Join-Path $FpkDir "wizard\install")
+Copy-Lf (Join-Path $TplDir "wizard\config")    (Join-Path $FpkDir "wizard\config")
 
 foreach ($ico in @("ICON.PNG", "ICON_256.PNG")) {
     Copy-Item -LiteralPath (Join-Path $TplDir $ico) -Destination (Join-Path $FpkDir $ico) -Force
@@ -185,8 +215,14 @@ Copy-Item -LiteralPath (Join-Path $TplDir "ICON_256.PNG") -Destination (Join-Pat
 #     重打包都会变（.run 才是逐字节可重现的）。追溯不依赖包级哈希，而依赖
 #     下面生成的 <产物>.contents.txt —— 包内每个文件的 SHA256 与权限。
 
-# --- 5. 打包（本地未签名 / NAS root 开发者证书签名）------------------------
+# --- 5. 打包（-Sign 本机签名 / -RemoteSign 旧 NAS 通道 / 都不带则侧载包）-----
+if ($Sign -and $RemoteSign) { Fail "-Sign 与 -RemoteSign 只能选一个" }
+$signMode = "否 (fnpack --nosign 侧载包)"
 if ($Sign) {
+    $signMode = "是 (本机开发者证书, 包内含 META-INF)"
+    $produced = Invoke-LocalSign $FpkDir
+} elseif ($RemoteSign) {
+    $signMode = "是 (NAS root 开发者证书, 包内含 META-INF)"
     $produced = Invoke-RemoteSign $FpkDir
 } else {
     Push-Location $Root
@@ -245,7 +281,7 @@ $lines.Add("# cupsprint $Version / $Platform  fpk 内容指纹")
 $lines.Add("# manifest.checksum (app.tgz md5) = $actual")
 $lines.Add("# 生成时间 = $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')")
 $lines.Add("# 注意: .fpk 的 SHA256 每次打包都会变 (fnpack 写入打包时刻), 追溯请比对本表")
-$lines.Add("# 签名 = " + $(if ($Sign) { "是 (NAS root 开发者证书, 包内含 META-INF)" } else { "否 (fnpack --nosign 侧载包)" }))
+$lines.Add("# 签名 = " + $signMode)
 $lines.Add("")
 Get-ChildItem -LiteralPath $appX -Recurse -File | Sort-Object FullName | ForEach-Object {
     $rel = $_.FullName.Substring($appX.Length + 1).Replace("\", "/")

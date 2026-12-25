@@ -1,0 +1,25 @@
+[
+  {
+    "stepTitle": "网络打印设置",
+    "items": [
+      {
+        "type": "radio",
+        "field": "wizard_ipv6_listen",
+        "label": "631/TCP 监听范围",
+        "initValue": "off",
+        "options": [
+          { "label": "仅 IPv4（推荐）", "value": "off" },
+          { "label": "IPv4 + IPv6", "value": "on" }
+        ]
+      },
+      {
+        "type": "tips",
+        "helpText": "保存后立即重渲染 cupsd 配置并使其生效：选「仅 IPv4」只监听 Listen 0.0.0.0:631，选「IPv4 + IPv6」再追加 Listen [::]:631。本页以保存时的选择为准，若曾用 cupsprint ipv6 on|off 改过，可先用 cupsprint ipv6 status 核对当前状态。"
+      },
+      {
+        "type": "tips",
+        "helpText": "队列、驱动与打印机相关设置在本应用的桌面窗口里管理，不在此页。"
+      }
+    ]
+  }
+]

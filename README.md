@@ -3,6 +3,7 @@
 把插在 NAS 上的 USB 打印机变成手机能直接打印的网络打印机：iPhone / iPad 在系统打印面板里直接勾到，Android 通过默认打印服务发现，Windows / macOS 可用 `ipp://` / `ipps://` 手动添加。
 
 打印机本身不需要有网口，也不需要支持 AirPrint —— 广播与协议转换都在 NAS 上完成。安装后在 fnOS 桌面点「网络打印」图标，可以在应用内页面里看到当前队列、状态和打印地址，不额外监听任何端口。
+> **1.3.1**：631 默认只监听 IPv4（IPv6 由安装向导开关控制，默认关），应用中心「停止」改为回收应用自有后台任务，系统 `cups.service` 的共享边界不变。
 > **1.3.0 起改名**：应用标识、命令、安装路径、systemd 单元、Bonjour 服务名统一为 `cupsprint`（旧名 `s2print` 不再保留软链）。1.2.3 及更早的产物与代码仍以 `s2print-*` 名归档在 `Previous_Versions/`，仅作历史回溯。从旧版升级请先在应用中心卸载 `s2print`，再装 `cupsprint`，避免两套单元与广播文件并存。
 
 ## 目录
@@ -25,24 +26,27 @@ CUPS网络打印/
 │   ├── fpk-template/                    manifest、config/{privilege,resource}、wizard/install、cmd/×9、双套图标
 │   └── tools/fnpack.exe                 fnOS 官方打包器 1.3.3（Windows x64）
 └── dist/
-    ├── cupsprint-1.3.0-all.fpk          应用中心签名包：全平台（53,688 B）
-    ├── cupsprint-1.3.0-all.fpk.sha256
-    ├── cupsprint-1.3.0-all.fpk.contents.txt
-    ├── cupsprint-1.3.0-x86.fpk          签名包，仅平台声明为 x86（53,698 B）
-    ├── cupsprint-1.3.0-arm.fpk          签名包，仅平台声明为 arm（53,689 B）
-    ├── cupsprint-1.3.0.run              自解压安装包，与架构无关（76,015 B）
-    └── cupsprint-1.3.0.run.sha256
+    ├── cupsprint-1.3.1-all.fpk          应用中心签名包：全平台（58,302 B）
+    ├── cupsprint-1.3.1-all.fpk.sha256
+    ├── cupsprint-1.3.1-all.fpk.contents.txt
+    ├── cupsprint-1.3.1-x86.fpk          签名包，仅平台声明为 x86（58,301 B）
+    ├── cupsprint-1.3.1-arm.fpk          签名包，仅平台声明为 arm（58,302 B）
+    ├── cupsprint-1.3.1.run              自解压安装包，与架构无关（84,343 B）
+    └── cupsprint-1.3.1.run.sha256
+```
+
+1.3.1 三平台包与自解压包均在签名机用同一张开发者证书重出（`RSA-SHA256`，证书 DER `e80b8ebd…`，有效期不变）；完整指纹见下方「产物校验值」，1.3.0 的指纹留作追溯。
 ```
 
 ## 安装
 
 ### 形态一：fnOS 应用中心（推荐）
 
-1. 把 `dist/cupsprint-1.3.0-all.fpk` 下载到本机（x86_64、arm64 都用这一个；若应用中心对平台声明有额外校验，改用同名 `-x86` / `-arm` 包）；
+1. 把 `dist/cupsprint-1.3.1-all.fpk` 下载到本机（x86_64、arm64 都用这一个；若应用中心对平台声明有额外校验，改用同名 `-x86` / `-arm` 包）；
 2. fnOS → 应用中心 → 右上「手动安装」→ 选择该 fpk；
 3. 装完即生效，插上打印机会自动建队列，桌面出现「网络打印」图标。
 
-`install_type=root`（装到系统分区），应用中心不提供「停止」按钮（`cupsd` 是系统服务，停了会影响该机所有队列），卸载时按提示决定是否保留队列与备份。
+`install_type=root`（装到系统分区），`ctl_stop=true`：应用中心显示运行状态与启停按钮。点「停止」只回收应用自有的东西——摘掉 `/var/lib/cupsprint/enabled`、`disable --now` 自带的 `cupsprint-health.timer` 与 `cupsprint-action.path`、停掉四个自有单元；系统 `cups.service` 是共享服务，不在这条链上被启停，该机其它打印队列照常可用。停止态下重启或 USB 热插拔都不会把自有单元拉起来（`ConditionPathExists` 门控），重新「启动」仍走应用中心。卸载时按提示决定是否保留队列与备份。
 
 命令行安装：已装过本应用时 `appcenter-cli install-fpk` 只回一句 `is installed`、不会升级；把 fpk 解开成开发目录后用 `appcenter-cli install-local -d <目录>`（目录里需有 `manifest`、`cmd/`、`config/`、`wizard/`、`app/`，其中 `app.tgz` 要展开成 `app/`），它会走完整的卸载→安装流程。
 
@@ -58,14 +62,31 @@ CUPS网络打印/
 
 安装器预检对 x86_64 / arm64 都视为受支持，其它架构只告警不阻断。
 
-### 形态二：自解压包 `cupsprint-1.3.0.run`
+### 631 监听面（IPv4 默认 / IPv6 按需）
+
+`cupsd.conf` 的监听段由本应用托管，出厂只有 IPv4：
+
+```cupsd.conf
+# >>> cupsprint-listen
+Listen 0.0.0.0:631
+# <<< cupsprint-listen
+```
+
+- 不再使用 CUPS 的 `Port 631`：该指令等价于同时监听 `0.0.0.0` 与 `[::]`，会让公网 IPv6 直连 631。
+- IPv6 由 `CP_LISTEN_IPV6` 决定，默认 `no`；安装向导以二选一呈现监听范围（默认选中「仅 IPv4（推荐）」），选「IPv4 + IPv6」时才追加 `Listen [::]:631`。装完还能在「应用设置」里改同一项（保存即生效），或执行 `cupsprint ipv6 on|off`。
+- 存量机器随时切：`cupsprint ipv6 on|off|status`。切换后自动重渲染配置并跑 `cupsd -t` 自检，自检不过自动回退仅 IPv4，不会把 CUPS 弄成起不来。
+- 渲染幂等：重复执行不会叠加 `Listen` 行，老配置里残留的 `Port 631` 会被就地注释。
+- `cupsprint doctor` / `status` 直接打印 `631 地址` 与 IPv6 开关状态，可用 `ss -lnt` 对照取证。
+
+### 形态二：自解压包 `cupsprint-1.3.1.run`
 
 ```bash
-sha256sum -c cupsprint-1.3.0.run.sha256
-sudo ./cupsprint-1.3.0.run --self-test     # 逐文件比对包内清单
-sudo ./cupsprint-1.3.0.run                 # 交互确认后安装
-sudo ./cupsprint-1.3.0.run --dry-run --yes # 只看不动
-sudo ./cupsprint-1.3.0.run --offline-dir /path/to/debs  # 无外网时装依赖
+sha256sum -c cupsprint-1.3.1.run.sha256
+sudo ./cupsprint-1.3.1.run --self-test     # 逐文件比对包内清单
+sudo ./cupsprint-1.3.1.run                 # 交互确认后安装
+sudo ./cupsprint-1.3.1.run --dry-run --yes # 只看不动
+sudo ./cupsprint-1.3.1.run --offline-dir /path/to/debs  # 无外网时装依赖
+sudo ./cupsprint-1.3.1.run --ipv6 on       # 需要 IPv6 客户端时打开 [::]:631
 ```
 
 两种形态的安装落点一致：程序 `/usr/local/cupsprint`、CLI `/usr/local/bin/cupsprint`、配置 `/etc/cupsprint/cupsprint.conf`、CUPS 备份 `/var/lib/cupsprint/backup/<时间戳>`。可以互相覆盖。差别只有一处：`.run` 载荷是 12 个运行文件，**不含 `ui/` 页面四文件**（自检报 `12 个文件`）；应用内页面由 `.fpk` 携带并在 fnOS 桌面挂载。两种形态都会写状态快照 `/var/lib/cupsprint/ui.tsv`，`.run` 形态只是没有桌面入口。
@@ -121,14 +142,17 @@ cupsprint uninstall       # 卸载（--purge 连队列与备份一起清）
 
 ```powershell
 # .run（与架构无关，一份即可）
-pwsh -File build\build.ps1 -Version 1.3.0
+pwsh -File build\build.ps1 -Version 1.3.1
 
 # .fpk（依赖 build\tools\fnpack.exe）；-Platform 取 all / x86 / arm
-pwsh -File build\build-fpk.ps1 -Version 1.3.0 -Platform all
+pwsh -File build\build-fpk.ps1 -Version 1.3.1 -Platform all
 
-# 带开发者证书签名（工程目录送上 NAS，用 root 的证书 fnpack build）
+# 带开发者证书签名（本机 fnpack.exe 直接签，证书只需 fnpack cert import 一次）
+pwsh -File build\build-fpk.ps1 -Version 1.3.1 -Platform all -Sign
+
+# 旧通道：送签名机由 root 证书签（应急保留）
 $env:NAS_PASS = "<NAS 口令>"
-pwsh -File build\build-fpk.ps1 -Version 1.3.0 -Platform all -Sign
+pwsh -File build\build-fpk.ps1 -Version 1.3.1 -Platform all -RemoteSign
 ```
 
 `build.ps1` 统一把载荷转 LF、生成逐文件 SHA256 与整体 SHA256，并断言产物内无 CR。`.run` 是逐字节可重现的：同样的源码 + 同样的版本号，打出来 SHA256 一定相同。
@@ -136,14 +160,23 @@ pwsh -File build\build-fpk.ps1 -Version 1.3.0 -Platform all -Sign
 
 ## 开发者证书签名
 
-`-Sign` 不是本地加签：fnpack 只能对**工程目录**出包，签名材料又只存在于签名机的 `~/.config/fnpack/certificates/`，所以链路是「工程目录送上 NAS → `sudo fnpack build` → 取回签名包」：
+`-Sign` 是本地出签名包：fnpack 对工程目录打包时会自动用已导入的开发者证书签名，Windows 上的证书库是 `%APPDATA%\fnpack\certificates\`（不是 `~/.config/fnpack/`）。一次性导入即可：
+
+```powershell
+fnpack cert import -key .\developer.key -crt .\developer.crt
+fnpack cert status       # 显示 Developer certificate is ready. 才算就绪
+```
+
+链路：
 
 ```
-本地 tar 工程目录 → scp → admin@<NAS>:/tmp/cupsprint-sign-<pid>
-远端 tar 解包 → printf <口令> | sudo -S -p '' fnpack build -d p
-取回 cupsprint.fpk → 断言 META-INF/{signature.json,checksums.json,developer.crt} → 覆盖 dist 产物
-远端临时目录 rm -rf（口令只走 askpass 文件与 stdin，不进命令行与进程列表）
+展开模板 → fnpack build -d fpk\cupsprint（不加 --nosign）
+→ 断言 META-INF/{signature.json,checksums.json,developer.crt} 齐全
+→ 证书 DER 指纹与 signature.json 的 certificate_sha256 自洽
+→ 覆盖 dist 产物
 ```
+
+私钥只存在本机证书目录，不入库、不随包分发（Windows 上已用 `icacls` 收紧为仅当前用户可读写）。`-RemoteSign` 保留旧的「工程目录送上签名机 → `sudo fnpack build` → 取回」链路（需 `$env:NAS_PASS`），仅在本机证书缺失时应急。
 
 签名结果（三包一致）：
 
@@ -152,21 +185,27 @@ pwsh -File build\build-fpk.ps1 -Version 1.3.0 -Platform all -Sign
 | 算法 | `RSA-SHA256` |
 | 证书主体 | `CN=fnOS Development: dev_ca6c06ef5b, OU=P1, O=fnOS`，签发者 `fnOS App Center CA` |
 | 证书 DER SHA256 | `e80b8ebd7883b2dd04d27a8e48b7fe5df3b80ae2b908965c68fedeaff4e12a53` |
-| 包内 `developer.crt` | PEM，sha256 `4053c976d4795b1a615d95daea2a634e0f71dac128034d0939e9fade77a4e9a9`，与 NAS 上 `/root/.config/fnpack/certificates/developer.crt` 完全一致 |
+| 包内 `developer.crt` | PEM，sha256 `4053c976d4795b1a615d95daea2a634e0f71dac128034d0939e9fade77a4e9a9`，与本机证书库 `%APPDATA%\fnpack\certificates\developer.crt` 完全一致 |
 | 有效期 | 2026-12-22 → 2027-12-22 |
 
 `signature.json` 里记的是**证书 DER** 指纹（`e80b8ebd…`），不是包内 PEM 文件的哈希，两者不等是正常的；打包器的断言按 DER 比对，不一致会直接失败。`checksums.json` 逐条覆盖包内 16 个文件（含 `app.tgz`），可逐条复核。
 
-## 当前校验值
+## 产物校验值
+
+下表是 1.3.1 的最终指纹（1.3.0 紧随其后留作追溯），均可 `sha256sum -c` 复核。
 
 | 文件 | 大小 | SHA256 |
 |---|---|---|
+| cupsprint-1.3.1-all.fpk | 58,302 B | `5d78f38de1b222095e1ee346c9acb4a3a502e4541ecab41cb7e6c5c2d9ef4698` |
+| cupsprint-1.3.1-x86.fpk | 58,301 B | `a7e9e5d920fbb04792bb7ce03779d292322547369e777b090b5825bf11ca58a2` |
+| cupsprint-1.3.1-arm.fpk | 58,302 B | `4eab62b2c156c616b04b035b5f09dbacec11063028848f10290ea9fef87dc7ec` |
+| cupsprint-1.3.1.run | 84,343 B | `9296ded06063bc8368687e623f899cb9b23b22441d7d45e420412d9c1835558d` |
 | cupsprint-1.3.0-all.fpk | 53,688 B | `97fc59aa485ef3bcdd632a0770bb2f8d31033b45b9415c29da0ea60c0dc6498f` |
 | cupsprint-1.3.0-x86.fpk | 53,698 B | `eb9da6d5e00841f4f85ceeb892e74a824fecc8e9d7d318cf72a5b9e3c9070844` |
 | cupsprint-1.3.0-arm.fpk | 53,689 B | `893c2b7ee10283e1b7156f661b5bff8c4ddb05e9dccf9d788ce700ec5e10c033` |
 | cupsprint-1.3.0.run | 76,015 B | `8c1ff69904ade73848a9497bcf8aef34f62e7cbf7ccf512f444ecb0e41b66d3f` |
 
-fpk 包内 `app.tgz` 的 MD5 由每次打包写入（三个包各不相同，属预期），不做固定值披露；逐文件指纹见各自的 `dist/cupsprint-1.3.0-*.fpk.contents.txt`（19 个文件，三个包内容完全一致），`app.tgz` 共 26 条目。
+fpk 包内 `app.tgz` 的 MD5 由每次打包写入（三个包各不相同，属预期），不做固定值披露；逐文件指纹见各自的 `dist/cupsprint-1.3.1-*.fpk.contents.txt`（19 个文件，三个包内容完全一致），`app.tgz` 共 26 条目。
 
 ## 客户端支持矩阵（真机实测）
 
@@ -201,6 +240,7 @@ fpk 包内 `app.tgz` 的 MD5 由每次打包写入（三个包各不相同，属
 已验证（签名链）：工程目录送 NAS → `sudo fnpack build`（root 开发者证书）→ 取回；三个包均含 `META-INF/{signature.json,checksums.json,developer.crt}`，算法 `RSA-SHA256`，`signature.json` 的 `certificate_sha256` 与包内 `developer.crt` 的 DER 指纹一致（`e80b8ebd…`），`checksums.json` 16 条逐条复核全对，包内证书与 NAS 上 root 证书逐字节相同。
 
 已验证（1.3.0 改名后重打包，构建机实测）：三包 `manifest` 依次为 `appname=cupsprint` / `version=1.3.0` / `platform=all|x86|arm`；`app.tgz` 内 19 个文件逐条 SHA256 三包零差异；包内 `checksums.json` 16 条与实际文件逐条复核 0 不符；`META-INF` 三件套齐全且证书 DER 指纹仍为 `e80b8ebd…`；`.run` 在 Debian 12 上 `--self-test` 报「12 个文件全部匹配」、`--version` 输出 `cupsprint 1.3.0`，`bin/cupsprint` / `ui/index.cgi` / 9 个 `cmd/*` 共 11 个脚本 `bash -n` 全过，产物纯 LF 无 CR。
+已验证（1.3.1 监听与回收整改，构建机实测）：`render_listen` 四种输入（出厂文件默认关 / 打开 IPv6 / 关回 IPv4 / 原生带 `Port 631` 的无标记配置）渲染结果均正确且幂等——打开时出现 `Listen [::]:631`、关回后消失、残留 `Port 631` 被注释、`Listen 0.0.0.0:631` 恒为一行；`listen_v6` 对 `yes/on/true/1` 归一为开、其余一律为关。
 已验证（签名包实际安装，x86_64 fnOS 真机）：`appcenter-cli install-fpk` 校验签名通过并装成，`appcenter-cli status` 为 `running`、应用中心列表显示 `网络打印 / 1.2.3 / running`（该次装的是改名前的 `s2print` 包）；18 个依赖按 `amd64` 装齐（`cups` / `cups-daemon` / `cups-filters` / `avahi-daemon` 均 `ii`），8 步安装流程全走完，`cupsd` 在 `631` 响应，systemd 三个单元与 timer 已 enable，自签证书按主机名生成，动作档位默认 `full`；该机当前未接 USB 打印机，`lpstat -p` 无队列、状态页显示「未发现 USB 打印机」，插上后由 udev 自动重扫。
 
 未验证：签名包在 fnOS 应用中心的实际安装（载荷与未签名包逐文件一致，但签名校验由设备侧执行）；已知 fnOS 1.2.1202 的 `trim_app_center` 对 fnpack 1.3.x 签名包会判 `signatureStatus=invalid`、弹「安装文件校验失败」，换官方证书同样复现，属签名实现与校验规则不兼容——遇到时先按 `checksums.json` 自证包内一致，别改包。另：x86_64 真机上的实际出纸（该机当前无 USB 打印机，端到端出纸仍以 arm64 真机为准）；`--uninstall`、TLS 开关、health 定时器在 systemd 环境下的真实运行路径；多队列/多打印机并行场景；fnOS 大版本升级后 `desktop_uidir` 入口是否被重写。
