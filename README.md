@@ -35,14 +35,27 @@ CUPS网络打印/
     └── cupsprint-1.3.2.run.sha256
 ```
 
-1.3.2 三平台包与自解压包用同一张开发者证书签名（`RSA-SHA256`，证书 DER `e80b8ebd…`，有效期不变）；完整指纹见下方「产物校验值」，1.3.1 / 1.3.0 的指纹留作追溯。
+`dist/` 是本地构建输出，对外下载以 Releases 资产为准（见「下载」）。1.3.2 三平台包与自解压包用同一张开发者证书签名（`RSA-SHA256`，证书 DER `e80b8ebd…`，有效期不变）；完整指纹见下方「产物校验值」，1.3.1 / 1.3.0 的指纹留作追溯。
 ```
+
+## 下载
+
+安装包只通过 **[Releases](https://github.com/hapsunnie/fnos-CUPS-printer/releases)** 发布。每个版本附以下资产，全部可用旁边的 `.sha256` 复核：
+
+| 资产 | 内容 |
+| --- | --- |
+| `cupsprint-<版本>-all.fpk` | 应用中心签名包，平台声明 `all`，x86_64 / arm64 通用（**推荐**） |
+| `cupsprint-<版本>-x86.fpk` / `-arm.fpk` | 同一份载荷，仅平台声明收紧为 x86 / arm，供应用中心做架构校验的机型使用 |
+| `cupsprint-<版本>.run` | 自解压安装包，与架构无关；不依赖应用中心，可在 SSH 里直接装 |
+| `*.sha256` / `*.fpk.contents.txt` | 下载校验与包内逐文件指纹 |
+
+仓库里的 `dist/` 只是本地构建输出，不作为下载入口；旧版本的包在 Releases 页对应 tag 的 Assets 里，`Previous_Versions/` 仅保留源码级历史。
 
 ## 安装
 
 ### 形态一：fnOS 应用中心（推荐）
 
-1. 把 `dist/cupsprint-1.3.2-all.fpk` 下载到本机（x86_64、arm64 都用这一个；若应用中心对平台声明有额外校验，改用同名 `-x86` / `-arm` 包）；
+1. 从 Releases 下载 `cupsprint-<当前版本>-all.fpk`（x86_64、arm64 都用这一个；若应用中心对平台声明有额外校验，改用同名 `-x86` / `-arm` 包），先按 `.sha256` 校验一次；
 2. fnOS → 应用中心 → 右上「手动安装」→ 选择该 fpk；
 3. 装完即生效，插上打印机会自动建队列，桌面出现「网络打印」图标。
 
@@ -78,7 +91,7 @@ Listen 0.0.0.0:631
 - 渲染幂等：重复执行不会叠加 `Listen` 行，老配置里残留的 `Port 631` 会被就地注释。
 - `cupsprint doctor` / `status` 直接打印 `631 地址` 与 IPv6 开关状态，可用 `ss -lnt` 对照取证。
 
-### 形态二：自解压包 `cupsprint-1.3.2.run`
+### 形态二：自解压包（Release 资产 `cupsprint-<版本>.run`）
 
 ```bash
 sha256sum -c cupsprint-1.3.2.run.sha256
