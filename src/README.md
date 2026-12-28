@@ -1,4 +1,4 @@
-# cupsprint 1.3.1
+# cupsprint 1.3.2
 
 把一台没有网口、也不会 AirPrint 的 USB 打印机，变成同一网段里 iPhone / Android
 可以直接点"打印"的网络打印机。
@@ -9,9 +9,9 @@ Bonjour 记录（`_ipp._tcp` + `_universal._sub` 子类型给 iOS，`_ipps._tcp`
 ## 安装
 
 ```bash
-sudo chmod +x cupsprint-1.3.1.run
-sudo ./cupsprint-1.3.1.run
-# 需要 IPv6 客户端时: sudo ./cupsprint-1.3.1.run --ipv6 on
+sudo chmod +x cupsprint-1.3.2.run
+sudo ./cupsprint-1.3.2.run
+# 需要 IPv6 客户端时: sudo ./cupsprint-1.3.2.run --ipv6 on
 ```
 
 安装完成后：
@@ -49,6 +49,11 @@ cupsprint test       # 打一张测试页
 
 装成 fnOS 应用后，桌面「网络打印」图标以应用内窗口打开同源页面 `/cgi/ThirdParty/cupsprint/index.cgi/`，
 列出所有队列、状态、作业数与 `ipp://` / `ipps://` 地址。页面不监听任何独立端口。
+页面首屏只输出骨架（样式与标题先行），数据读的是 `/var/lib/cupsprint/ui.tsv` 快照；
+快照过期时 CGI 不在请求里重算，只往动作队列投一个 `verb=ui` 请求，由 root 侧后台补，
+页面每 8 秒拉一次 `./?fmt=frag` 局部片段替换动态区（窗口隐藏时暂停，正在输入的控件不被覆盖）。
+所有 CUPS 查询都带超时（`lpstat` 3 秒、`lpinfo` 6 秒），设备枚举结果缓存 90 秒，
+所以打开页面与刷新都不会被一次慢查询拖住。
 
 ### 页面上的写操作
 

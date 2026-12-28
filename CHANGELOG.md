@@ -2,6 +2,15 @@
 
 产物一律放在 `dist/`（当前版本）与 `Previous_Versions/<版本>/`（历史版本），每个产物旁边都有 `.sha256`；`.fpk` 另附 `.contents.txt` 逐文件指纹。
 
+## 1.3.2 — 2026-12-28
+
+- **首屏骨架先行**：`index.cgi` 先把 `<head>`、样式与标题推给浏览器，再渲染卡片与状态条。真机上 `lpinfo -v` 单次 5.6 秒、巡检整轮 4〜6 秒，改造前这段耗时全压在首个字节之前；现在首屏只有 CGI 自身的渲染开销（本机实测约 0.2 秒）。
+- **快照刷新移出请求路径**：页面不再同步跑 `ui-snapshot`（那一步还会因 `/var/lib/cupsprint` 属 root 而必然写失败），改为投一个 `verb=ui` 请求到动作队列，由 root 侧 `cupsprint action-drain` 执行；`.ui.lock` 做去重，超过 120 秒的残留锁自动作废。快照新鲜阈值 90 秒，`verb=ui` 不写结果条、不入审计日志，`CP_WEB_ACTIONS=off` 时整链不触发。
+- **动态区局部同步**：新增 `GET ./?fmt=frag`，只回 `<div id="live">` 里的片段；页面每 8 秒拉一次替换 `innerHTML`（`visibilitychange` 回到前台立即补刷、窗口隐藏时暂停、焦点在输入框/下拉框时跳过），取代原来 45 秒一次的整页 `location.reload()`——不再每 45 秒白屏一次，也不会在填「型号关键词」时被刷掉。
+- **查询全部带超时**：`lpstat_t`（默认 3 秒）与 `lpinfo_t`（默认 6 秒）覆盖所有 CUPS 查询，`CP_LP_S` / `CP_LPI_S` 可调；cupsd 卡在大作业或某台网络打印机不可达时，巡检与快照不再无限期阻塞。
+- **设备枚举缓存**：`ui_devices()` 把 `lpinfo -v` 结果缓存 90 秒（`CP_UI_DEV_TTL`），空结果也缓存、超时失败不缓存；`cupsprint rescan` 先清缓存，热插拔仍即时可见。快照内队列列表只枚举一次，`health` 与 `rescan` 的 USB 在位判定复用同一缓存。
+- **载荷与校验**：`app.tgz` 仍 19 个文件 / 26 条目；`index.cgi` 纯 LF、`cmd` 脚本无 CR。
+
 ## 1.3.1 — 2026-12-25
 
 - **631 监听面收敛为可控项**：`cupsd.conf` 不再用 `Port 631`（该指令等价于同时监听 `0.0.0.0` 与 `[::]`），改为 `cupsprint-listen` 标记段，出厂只写 `Listen 0.0.0.0:631`；IPv6 改由 `CP_LISTEN_IPV6` 控制，默认 `no`。安装向导新增监听范围二选一（`radio` / 字段 `wizard_ipv6_listen` / 默认「仅 IPv4（推荐）」），只有选「IPv4 + IPv6」才追加 `Listen [::]:631`；装完既可在「应用设置」里改这一项，也可用 `cupsprint ipv6 on|off|status` 切换，改完自动渲染配置并跑 `cupsd -t` 自检，自检不过自动回退仅 IPv4。

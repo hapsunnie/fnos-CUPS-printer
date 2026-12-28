@@ -1,13 +1,13 @@
 # =============================================================================
 #  cupsprint fpk 打包器  —  把 src/ 内容打进 fnOS 应用包 (.fpk)
-#  用法:  pwsh -File build\build-fpk.ps1 -Version 1.3.1 -Platform all|x86|arm [-Sign] [-RemoteSign]
+#  用法:  pwsh -File build\build-fpk.ps1 -Version 1.3.2 -Platform all|x86|arm [-Sign] [-RemoteSign]
 #  产物:  dist\cupsprint-<ver>-<platform>.fpk  +  .sha256  +  .contents.txt
 #  -Sign:       用本机 fnpack.exe 与已导入的开发者证书签名（默认签名通道，不依赖 NAS）
 #  -RemoteSign: 旧通道，工程目录送上 NAS 由 root 证书签名（需 $env:NAS_PASS），仅应急保留
 # =============================================================================
 [CmdletBinding()]
 param(
-    [string]$Version  = "1.3.1",
+    [string]$Version  = "1.3.2",
     [string]$Platform = "arm",
     [switch]$Sign,
     [switch]$RemoteSign,

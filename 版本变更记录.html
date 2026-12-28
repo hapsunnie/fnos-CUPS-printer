@@ -64,12 +64,25 @@
   <h1>cupsprint 版本变更记录</h1>
   <p class="sub">把 USB 打印机变成 AirPrint / IPP 网络打印机。每一版都保留在 <code>dist/</code>，可随时用 <code>sha256sum -c</code> 复核。</p>
   <div class="meta">
-    <span class="chip">当前版本 <b>1.3.1</b></span>
+    <span class="chip">当前版本 <b>1.3.2</b></span>
     <span class="chip">产物 <b>.run + .fpk</b></span>
     <span class="chip">平台 <b>全平台 · x86_64 + arm64 · fnOS / Debian 12</b></span>
   </div>
 </header>
 
+<section>
+  <h2><span class="num">1.3.2</span>点开就是内容：首屏出骨架，状态由后台补，动态区局部同步</h2>
+  <p>这一版只动「页面怎么把状态拿给用户看」，打印链路、CUPS 配置、队列与广播一个字没改。</p>
+  <ul>
+    <li><b>首屏骨架先行</b>：<code>index.cgi</code> 先把 <code>&lt;head&gt;</code>、样式和标题推给浏览器，再渲染卡片与状态条。以前这些渲染前的准备全压在第一个字节之前，浏览器看到的就是一段白屏；现在首屏只剩 CGI 自身的渲染开销。</li>
+    <li><b>快照刷新不在请求里做</b>：页面数据来自 <code>/var/lib/cupsprint/ui.tsv</code> 快照。快照过期时，CGI 不再自己跑一次重算（它以 <code>www-data</code> 运行，对 root 归属的状态目录本来也写不进去），只往动作队列投一个 <code>verb=ui</code> 请求，由 root 侧的 <code>cupsprint action-drain</code> 在后台补；<code>.ui.lock</code> 去重，超过 120 秒的残留锁自动作废。</li>
+    <li><b>动态区局部同步</b>：新增 <code>GET ./?fmt=frag</code>，只返回动态区那一段 HTML；页面每 8 秒拉一次替换，窗口隐藏时暂停、切回前台立即补刷、焦点在输入框或下拉框时跳过。取代了原来 45 秒一次的整页重载——不会每 45 秒白屏一次，填「型号关键词」时也不会被刷掉。</li>
+    <li><b>查询都带超时</b>：<code>lpstat</code> 3 秒、<code>lpinfo</code> 6 秒（<code>CP_LP_S</code> / <code>CP_LPI_S</code> 可调），cupsd 卡在大作业、或某台网络打印机不可达时，巡检与快照都不会无限期挂住。</li>
+    <li><b>设备枚举缓存</b>：<code>lpinfo -v</code> 的结果缓存 90 秒（<code>CP_UI_DEV_TTL</code>），空结果也缓存、超时失败不缓存；<code>cupsprint rescan</code> 先清缓存，热插拔照旧即时可见。</li>
+    <li><b>载荷不变</b>：<code>app.tgz</code> 仍 19 个文件 / 26 条目，三平台包只差 <code>manifest</code> 的平台行。</li>
+  </ul>
+  <p style="color:var(--ink3);font-size:14px">验证：真机 <code>lpinfo -v</code> 单次 5.6 秒、巡检整轮 4〜6 秒，是本版要绕开的那段耗时；改造后 CGI 单次渲染约 0.2 秒，<code>?fmt=frag</code> 片段 2.7 KB，<code>action-drain</code> 的 <code>verb=ui</code> 刷新在命中设备缓存后 &lt;0.3 秒。整页/片段/POST/投递/drain 五条路径已在构建机沙盒里跑通（含占位符零残留、<code>verb=ui</code> 不在 POST 白名单内）。</p>
+</section>
 <section>
   <h2><span class="num">1.3.1</span>631 只开 IPv4，停止真正回收：把「共享 CUPS」的边界划清</h2>
   <p>这一版只做两件收口的事，都不改打印链路本身：一是 631 的暴露面，二是应用中心「停止」的语义。</p>
@@ -164,7 +177,10 @@
     <table>
       <thead><tr><th style="width:88px">版本</th><th style="width:150px">产物</th><th style="width:110px">大小</th><th>SHA256</th></tr></thead>
       <tbody>
-        <tr><td>1.3.1</td><td><code>.run</code></td><td>84,343 B</td><td class="hash">9296ded06063bc8368687e623f899cb9b23b22441d7d45e420412d9c1835558d</td></tr>
+        <tr><td>1.3.2</td><td><code>.run</code></td><td>86,247 B</td><td class="hash">ea7c091012201b8c7c892435ec1c95e7e46361c47ee39a531d79b567891096cc</td></tr>
+<tr><td>1.3.2</td><td><code>-all.fpk</code> 签名</td><td>59,878 B</td><td class="hash">9e04cb192cf4fa5fe0276f0202745fc16017872e0a29b8266386bef112f5d71e</td></tr>
+<tr><td>1.3.2</td><td><code>-x86.fpk</code> 签名</td><td>59,873 B</td><td class="hash">97eef2c1350fb809e495cec748feaf81dbac8b5d5a1e725167476e9d329c3854</td></tr>
+<tr><td>1.3.2</td><td><code>-arm.fpk</code> 签名</td><td>59,882 B</td><td class="hash">a2b171810022a1038df5b333c6b1e03924456d71c629cd7d757d8faee8cdd3da</td></tr><tr><td>1.3.1</td><td><code>.run</code></td><td>84,343 B</td><td class="hash">9296ded06063bc8368687e623f899cb9b23b22441d7d45e420412d9c1835558d</td></tr>
         <tr><td>1.3.1</td><td><code>-all.fpk</code> 签名</td><td>58,302 B</td><td class="hash">5d78f38de1b222095e1ee346c9acb4a3a502e4541ecab41cb7e6c5c2d9ef4698</td></tr>
         <tr><td>1.3.1</td><td><code>-x86.fpk</code> 签名</td><td>58,301 B</td><td class="hash">a7e9e5d920fbb04792bb7ce03779d292322547369e777b090b5825bf11ca58a2</td></tr>
         <tr><td>1.3.1</td><td><code>-arm.fpk</code> 签名</td><td>58,302 B</td><td class="hash">4eab62b2c156c616b04b035b5f09dbacec11063028848f10290ea9fef87dc7ec</td></tr>

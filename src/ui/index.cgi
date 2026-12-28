@@ -6,6 +6,8 @@
 #  写操作:   只把"动词 + 枚举参数"写成请求文件, 由 root 侧 cupsprint-action.path
 #            触发 cupsprint action-drain 执行; 本 CGI 不执行任何命令
 # =============================================================================
+#  首屏:     先出骨架(head/样式/标题)再渲染; 快照过期时只投 verb=ui 请求异步补,
+#            绝不在这里同步跑 ui-snapshot(它会等 lpinfo/lpstat, 曾导致白屏数秒)
 set -u
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
@@ -26,6 +28,10 @@ if [ -r /etc/cupsprint/cupsprint.conf ]; then
 fi
 MODE="${CP_WEB_ACTIONS:-full}"
 ADIR="${CP_ACTION_DIR:-/var/lib/cupsprint/action}"
+
+# 局部刷新: ./?fmt=frag 只回 <div id="live"> 里的内容
+FRAG=0
+case "${QUERY_STRING:-}" in *fmt=frag*) FRAG=1;; esac
 
 h() { # html 转义
   printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'
@@ -55,7 +61,7 @@ fi
 # --- POST: 校验后只写请求文件 ------------------------------------------------
 post_err=""
 r_verb=""; r_queue=""; r_mode=""; r_kw=""; r_tok=""
-if [ "${REQUEST_METHOD:-GET}" = "POST" ]; then
+if [ "$FRAG" != "1" ] && [ "${REQUEST_METHOD:-GET}" = "POST" ]; then
   len="${CONTENT_LENGTH:-0}"
   case "$len" in ''|*[!0-9]*) len=0;; esac
   if [ "$len" -gt 4096 ]; then
@@ -126,14 +132,24 @@ if [ "${REQUEST_METHOD:-GET}" = "POST" ]; then
   fi
 fi
 
-# --- 快照过期则尝试刷新(需要 root, 失败就沿用过期的) --------------------------
-if [ -x "$BIN" ]; then
-  stale=1
-  if [ -f "$STATE" ]; then
-    mtime=$(stat -c %Y "$STATE" 2>/dev/null || echo 0)
-    [ $(( $(date +%s) - mtime )) -lt 45 ] && stale=0
+# --- 快照新鲜度: 过期也不在这里刷, 只给 root 侧投一个 verb=ui 请求 --------------
+# 锁目录 .ui.lock 由 root 的 action-drain(处理完)删除; 超过 120 秒的残留锁自动作废
+stale=1
+if [ -f "$STATE" ]; then
+  mtime=$(stat -c %Y "$STATE" 2>/dev/null || echo 0)
+  [ $(( $(date +%s) - mtime )) -lt 90 ] && stale=0
+fi
+if [ "$stale" = "1" ] && [ "$ACT_OK" = "1" ]; then
+  ui_lock="$ADIR/.ui.lock"
+  if [ -d "$ui_lock" ]; then
+    ui_lm=$(stat -c %Y "$ui_lock" 2>/dev/null || echo 0)
+    [ $(( $(date +%s) - ui_lm )) -gt 120 ] && rmdir "$ui_lock" 2>/dev/null
   fi
-  [ "$stale" = "1" ] && "$BIN" ui-snapshot >/dev/null 2>&1
+  if mkdir "$ui_lock" 2>/dev/null; then
+    if ! printf 'verb=ui\nts=%s\n' "$(date +%s)" > "$ADIR/q/$(date +%s)-$$-$RANDOM.req" 2>/dev/null; then
+      rmdir "$ui_lock" 2>/dev/null
+    fi
+  fi
 fi
 
 tmp=$(mktemp -d /tmp/cupsprint-ui.XXXXXX) || {
@@ -141,6 +157,45 @@ tmp=$(mktemp -d /tmp/cupsprint-ui.XXXXXX) || {
   exit 0
 }
 trap 'rm -rf "$tmp"' EXIT
+# --- 先出骨架: 立刻把 <head>/样式/标题推给浏览器, 再慢慢渲染内容 --------------
+# 快照过期时并不在这里跑 ui-snapshot(那是 root 侧异步做的), 所以首屏是毫秒级
+if [ "$FRAG" != "1" ]; then
+  if [ ! -r "$TPL" ]; then
+    printf 'Content-Type: text/html; charset=utf-8\r\n\r\n'
+    printf '<html><body>缺少页面模板 index.html</body></html>'
+    exit 0
+  fi
+  ever=$(awk -F'\t' '$1=="meta" && $2=="version"{print $3; exit}' "$STATE" 2>/dev/null)
+  cat > "$tmp/head" <<'JSEOF'
+<script>
+(function(){
+  var L = document.getElementById('live');
+  if (!L) return;
+  var busy = false;
+  function upd(){
+    if (document.hidden || busy) return;
+    var a = document.activeElement;
+    if (a && L.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) return;
+    busy = true;
+    fetch('./?fmt=frag', { cache:'no-store' })
+      .then(function(r){ return r.text(); })
+      .then(function(h){ if (h) L.innerHTML = h; })
+      .catch(function(){})
+      .then(function(){ busy = false; });
+  }
+  setInterval(upd, 8000);
+  document.addEventListener('visibilitychange', function(){ if (!document.hidden) upd(); });
+})();
+</script>
+JSEOF
+  printf 'Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store, no-cache\r\nX-Content-Type-Options: nosniff\r\n\r\n'
+  awk -v fix_v="$(h "${ever:-}")" -v f_head="$tmp/head" '
+    function emit(f,   l) { while ((getline l < f) > 0) print l; close(f) }
+    /^[ \t]*@@EARLY@@[ \t]*$/ { exit }
+    /^[ \t]*@@HEAD@@[ \t]*$/  { emit(f_head); next }
+    { gsub(/@@VER@@/, fix_v); print }
+  ' "$TPL"
+fi
 
 # --- 读取快照 ---------------------------------------------------------------
 ver=""; host=""; ip=""; stamp=""; tls="off"; acts="$MODE"
@@ -298,7 +353,7 @@ svc_text() { # systemd 状态 -> 中文
 
 # --- 提示条 -----------------------------------------------------------------
 if [ ! -r "$STATE" ]; then
-  printf '<div class="warnbar">还没有读到打印机状态。如果刚安装完，稍等几秒后点右上角“刷新”。</div>' > "$tmp/notice"
+  printf '<div class="warnbar">还没有读到打印机状态，后台正在读取，几秒后自动出现（也可以点右上角“刷新”）。</div>' > "$tmp/notice"
 elif [ "$q_cups" != "active" ]; then
   printf '<div class="warnbar">CUPS 服务当前不是运行状态，手机此时看不到打印机。可在终端执行 sudo cupsprint doctor 查看原因。</div>' > "$tmp/notice"
 elif [ "$q_avahi" != "active" ]; then
@@ -329,55 +384,44 @@ fi
 {
   printf '数据更新于 %s' "$(h "${stamp:-未知}")"
   [ -n "$host" ] && printf ' · %s' "$(h "$host")"
-  printf '，页面每 45 秒自动刷新；后台巡检每 5 分钟刷新一次状态。'
+  printf '，页面每 8 秒自动同步状态；后台巡检每 5 分钟刷新一次。'
 } > "$tmp/foot"
 
-# --- 自动刷新节拍 -----------------------------------------------------------
-# 平时 45 秒。出现下面任一情况就 3 秒一刷:
-#   1. drain 正在执行(它开始处理时落 $ADIR/busy, 结束时删除)  —— 覆盖"请求已被读走、结果还没写"
-#   2. q/ 里还有 30 秒内写入、尚未被吃掉的请求
-REFRESH_MS=45000
-now_s=$(date +%s)
-FAST=0
-if [ -f "$ADIR/busy" ]; then
-  b_m=$(stat -c %Y "$ADIR/busy" 2>/dev/null || echo 0)
-  b_d=$(( now_s - b_m ))
-  if [ "$b_d" -ge 0 ] && [ "$b_d" -le 60 ]; then FAST=1; fi
-fi
-if [ "$FAST" != "1" ] && [ -d "$ADIR/q" ]; then
-  for f in "$ADIR"/q/*.req; do
-    [ -e "$f" ] || continue
-    a_m=$(stat -c %Y "$f" 2>/dev/null || echo 0)
-    a_d=$(( now_s - a_m ))
-    if [ "$a_d" -ge 0 ] && [ "$a_d" -le 30 ]; then FAST=1; break; fi
-  done
-fi
-[ "$FAST" = "1" ] && REFRESH_MS=3000
 
-{
-  printf '<script>setTimeout(function(){ location.reload(); }, %s);</script>' "$REFRESH_MS"
-} > "$tmp/head"
-
-# --- 模板拼装 ---------------------------------------------------------------
-printf 'Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store, no-cache\r\nX-Content-Type-Options: nosniff\r\n\r\n'
-
-if [ ! -r "$TPL" ]; then
-  printf '<html><body>缺少页面模板 index.html</body></html>'
+# --- 输出 -------------------------------------------------------------------
+if [ "$FRAG" = "1" ]; then
+  # 局部刷新: 只回 <div id="live"> 里的片段, 页面直接套进 #live
+  printf 'Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store, no-cache\r\n\r\n'
+  awk -v f_status="$tmp/status" -v f_cards="$tmp/cards" -v f_pending="$tmp/pending_block" \
+      -v f_notice="$tmp/notice" -v f_foot="$tmp/foot" -v f_result="$tmp/result" '
+    function emit(f,   l) { while ((getline l < f) > 0) print l; close(f) }
+    /^[ \t]*<div id="live">/          { inl = 1; next }
+    /^[ \t]*<\/div><!-- \/live -->/   { exit }
+    inl != 1                          { next }
+    /^[ \t]*@@STATUS@@[ \t]*$/  { emit(f_status);  next }
+    /^[ \t]*@@CARDS@@[ \t]*$/   { emit(f_cards);   next }
+    /^[ \t]*@@PENDING@@[ \t]*$/ { emit(f_pending); next }
+    /^[ \t]*@@NOTICE@@[ \t]*$/  { emit(f_notice);  next }
+    /^[ \t]*@@RESULT@@[ \t]*$/  { emit(f_result);  next }
+    /^[ \t]*@@FOOT@@[ \t]*$/    { emit(f_foot);    next }
+    { print }
+  ' "$TPL"
   exit 0
 fi
 
+# 整页: @@EARLY@@ 之前的骨架已在前面流式发出, 这里只补剩下的部分
 awk -v fix_v="$(h "${ver:-}")" \
     -v f_status="$tmp/status" -v f_cards="$tmp/cards" -v f_pending="$tmp/pending_block" \
-    -v f_notice="$tmp/notice" -v f_foot="$tmp/foot" -v f_head="$tmp/head" \
-    -v f_result="$tmp/result" '
+    -v f_notice="$tmp/notice" -v f_foot="$tmp/foot" -v f_result="$tmp/result" '
   function emit(f,   l) { while ((getline l < f) > 0) print l; close(f) }
+  /^[ \t]*@@EARLY@@[ \t]*$/  { started = 1; next }
+  started != 1               { next }
   /^[ \t]*@@STATUS@@[ \t]*$/  { emit(f_status);  next }
   /^[ \t]*@@CARDS@@[ \t]*$/   { emit(f_cards);   next }
   /^[ \t]*@@PENDING@@[ \t]*$/ { emit(f_pending); next }
   /^[ \t]*@@NOTICE@@[ \t]*$/  { emit(f_notice);  next }
   /^[ \t]*@@RESULT@@[ \t]*$/  { emit(f_result);  next }
   /^[ \t]*@@FOOT@@[ \t]*$/    { emit(f_foot);    next }
-  /^[ \t]*@@HEAD@@[ \t]*$/    { emit(f_head);    next }
   { gsub(/@@VER@@/, fix_v); print }
 ' "$TPL"
 exit 0

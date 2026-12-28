@@ -1,7 +1,7 @@
 #!/bin/bash
 # shellcheck shell=bash
 # =============================================================================
-#  cupsprint 1.3.1
+#  cupsprint 1.3.2
 #  把一台"不会上网"的 USB 打印机，变成 iOS/Android 可以直接打印的网络打印机
 #  组成: CUPS(IPP 服务端) + cups-filters(URF/PWG 转换) + avahi(Bonjour 广播)
 #  目标平台: fnOS(Debian 12 bookworm) / x86_64 + arm64
@@ -12,7 +12,7 @@
 #    3. 不碰数据盘 /vol1 /vol2 ..., 全部落在系统分区与 /var
 # =============================================================================
 
-CP_VER="1.3.1"
+CP_VER="1.3.2"
 CP_HOME="/usr/local/cupsprint"
 CP_ETC="/etc/cupsprint"
 CP_CONF="$CP_ETC/cupsprint.conf"
@@ -79,6 +79,11 @@ load_conf() {
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# cupsd 忙碌(卡住的大作业/不可达的网络打印机)时 lpstat/lpinfo 会长时间阻塞,
+# 所有对外查询统一套超时, 免得巡检和页面刷新被拖住。
+lpstat_t() { local t="${CP_LP_S:-3}"; if have timeout; then timeout "$t" lpstat "$@"; else lpstat "$@"; fi; }
+lpinfo_t() { local t="${CP_LPI_S:-6}"; if have timeout; then timeout "$t" lpinfo "$@"; else lpinfo "$@"; fi; }
+
 conf_set() { # conf_set <KEY> <VALUE>  写回 /etc/cupsprint/cupsprint.conf
   local k="$1" v="$2"
   [ -n "$k" ] || return 1
@@ -142,7 +147,7 @@ our_queues() {
   done
 }
 
-device_uri_of() { lpstat -v "$1" 2>/dev/null | awk -F': ' 'NR==1{print $2}'; }
+device_uri_of() { lpstat_t -v "$1" 2>/dev/null | awk -F': ' 'NR==1{print $2}'; }
 
 qset() { # qset <queue> <key> <value>
   mkdir -p "$CP_STATE/queues"
@@ -167,16 +172,16 @@ qdrop() { rm -f "$CP_STATE/queues/$1.info"; }
 #  设备发现
 # =============================================================================
 usb_uris() {
-  lpinfo -v 2>/dev/null | awk '$1=="direct" && $2 ~ /^usb:\/\// {print $2}'
+  lpinfo_t -v 2>/dev/null | awk '$1=="direct" && $2 ~ /^usb:\/\// {print $2}'
 }
 
 ippusb_uris() {
-  lpinfo --include-schemes ipp -v 2>/dev/null \
+  lpinfo_t --include-schemes ipp -v 2>/dev/null \
     | awk '$1=="network" && $2 ~ /^ipps?:\/\/localhost:6/ {print $2}'
 }
 
 network_uris() {
-  lpinfo -v 2>/dev/null \
+  lpinfo_t -v 2>/dev/null \
     | awk '$1=="network" && ($2 ~ /^ipps?:\/\// || $2 ~ /^socket:\/\//) && $2 !~ /localhost/ {print $2}'
 }
 
@@ -210,7 +215,7 @@ ieee_id_of() { # ieee_id_of <mfg> <mdl>
 pick_one() {
   local re="$1"
   [ -n "$re" ] || return 1
-  lpinfo -m 2>/dev/null | awk -v re="$re" 'tolower($1) ~ re {print $1; exit}'
+  lpinfo_t -m 2>/dev/null | awk -v re="$re" 'tolower($1) ~ re {print $1; exit}'
 }
 
 # pick_multi "re1,re2,re3" 按序尝试
@@ -291,7 +296,7 @@ select_driver() { # select_driver <mfg> <mdl> <ieee1284 id>
   cmd=$(printf '%s' "$id" | tr 'A-Z' 'a-z')
 
   LPM=$(mktemp "${TMPDIR:-/tmp}/s2p-models.XXXXXX") || LPM=""
-  [ -n "$LPM" ] && lpinfo -m 2>/dev/null > "$LPM"
+  [ -n "$LPM" ] && lpinfo_t -m 2>/dev/null > "$LPM"
 
   # --- 1. 型号直配: 厂商+型号在同一条 PPD 描述里同时命中
   m=$(pick_model "$mfg" "$mdl" "$LPM")
@@ -393,7 +398,7 @@ RULES
 # =============================================================================
 unique_name() {
   local base="$1" n=1 name="$base"
-  while lpstat -p "$name" >/dev/null 2>&1; do
+  while lpstat_t -p "$name" >/dev/null 2>&1; do
     n=$((n+1)); name="${base:0:44}-$n"
   done
   printf '%s' "$name"
@@ -401,7 +406,7 @@ unique_name() {
 
 add_queue() { # add_queue <name> <uri> <model|raw> <描述>
   local name="$1" uri="$2" model="$3" desc="$4"
-  if lpstat -p "$name" >/dev/null 2>&1; then
+  if lpstat_t -p "$name" >/dev/null 2>&1; then
     run lpadmin -p "$name" -v "$uri" -E
     return 0
   fi
@@ -445,7 +450,7 @@ provision_usb() { # provision_usb <uri>
   desc="$U_MFG $U_MDL"
   add_queue "$name" "$uri" "$model" "$desc"
   if [ "$DRY" = "1" ]; then return 0; fi
-  if lpstat -p "$name" >/dev/null 2>&1; then
+  if lpstat_t -p "$name" >/dev/null 2>&1; then
     qset "$name" uri "$uri"
     qset "$name" mfg "$U_MFG"
     qset "$name" mdl "$U_MDL"
@@ -934,7 +939,7 @@ setup_firewall() {
 
 check_urf_support() {
   [ "$DRY" = "1" ] && return 0
-  if have lpinfo && lpinfo -m 2>/dev/null | grep -q urftopdf; then return 0; fi
+  if have lpinfo && lpinfo_t -m 2>/dev/null | grep -q urftopdf; then return 0; fi
   if [ -x /usr/lib/cups/filter/urftopdf ] || [ -x /usr/lib/cups/filter/rastertopdf ]; then
     return 0
   fi
@@ -1097,6 +1102,7 @@ cmd_restore_conf() {
 cmd_rescan() {
   need_root; load_conf
   local before after
+  rm -f "$CP_STATE/devices.txt" 2>/dev/null || true
   before=$(our_queues | wc -l)
   provision_all
   after=$(our_queues | wc -l)
@@ -1107,7 +1113,7 @@ cmd_rescan() {
     uri=$(device_uri_of "$q")
     case "$uri" in
       usb://*)
-        if ! lpinfo -v 2>/dev/null | grep -qxF "direct $uri"; then
+        if ! ui_devices | grep -qxF "$uri"; then
           info "设备离线: $q (队列保留, 插回即恢复)"
         fi ;;
     esac
@@ -1132,13 +1138,13 @@ cmd_health() {
   systemctl is-active --quiet avahi-daemon || { warn "avahi 掉线, 拉起"; systemctl restart avahi-daemon; }
 
   for q in $(our_queues); do
-    if lpstat -p "$q" 2>/dev/null | grep -qi 'disabled'; then
+    if lpstat_t -p "$q" 2>/dev/null | grep -qi 'disabled'; then
       cupsenable "$q" && cupsaccept "$q" && log "队列重新启用: $q"
     fi
     uri=$(device_uri_of "$q")
     case "$uri" in
       usb://*)
-        lpinfo -v 2>/dev/null | grep -qxF "direct $uri" || continue ;;
+        ui_devices | grep -qxF "$uri" || continue ;;
     esac
     if [ "$CP_HEALTH_CANCEL_STUCK" = "yes" ]; then
       local n=0 job _u _s rest t
@@ -1146,7 +1152,7 @@ cmd_health() {
         [ -n "$job" ] || continue
         t=$(date -d "$rest" +%s 2>/dev/null) || continue
         [ $(( $(date +%s) - t )) -gt $(( CP_STUCK_MINUTES * 60 )) ] && n=$((n+1))
-      done < <(lpstat -o "$q" 2>/dev/null)
+      done < <(lpstat_t -o "$q" 2>/dev/null)
       if [ "$n" -gt 0 ]; then warn "清理 $q 卡死作业 $n 个"; cancel -a "$q"; fi
     fi
   done
@@ -1168,10 +1174,10 @@ cmd_status() {
   printf '%-30s %-26s %-8s %s\n' "------------------------------" "--------------------------" "--------" "----"
   for q in $(queue_list); do
     drv=$(qget "$q" driver 2>/dev/null); [ -z "$drv" ] && drv="-"
-    jobs=$(lpstat -o "$q" 2>/dev/null | wc -l)
+    jobs=$(lpstat_t -o "$q" 2>/dev/null | wc -l)
     uri=$(device_uri_of "$q")
     state=""
-    lpstat -p "$q" 2>/dev/null | grep -qi 'disabled' && state="[已停用]"
+    lpstat_t -p "$q" 2>/dev/null | grep -qi 'disabled' && state="[已停用]"
     printf '%-30s %-26s %-8s %s %s\n' "$q" "${drv:0:26}" "$jobs" "$uri" "$state"
   done
   echo
@@ -1200,7 +1206,7 @@ cmd_doctor() {
   echo "根分区可用  : $(( $(df -Pk / | awk 'NR==2{print $4}') / 1024 )) MB"
   echo
   echo "---- 发现的设备 ----"
-  lpinfo -v 2>/dev/null | awk '$1=="direct"||$1=="network"{print "  "$0}'
+  lpinfo_t -v 2>/dev/null | awk '$1=="direct"||$1=="network"{print "  "$0}'
   echo
   echo "---- 选型推演 ----"
   local u
@@ -1217,7 +1223,7 @@ cmd_doctor() {
   echo "---- 队列 ----"
   local q
   for q in $(queue_list); do
-    echo "  $q  state=$(lpstat -p "$q" 2>/dev/null | head -1 | sed 's/.*is //')"
+    echo "  $q  state=$(lpstat_t -p "$q" 2>/dev/null | head -1 | sed 's/.*is //')"
     echo "     uri  = $(device_uri_of "$q")"
     echo "     drv  = $(qget "$q" driver 2>/dev/null)"
   done
@@ -1239,7 +1245,7 @@ cmd_add() {
       --model|--ppd) model="$2"; shift 2;;
       --raw) raw=1; shift;;
       --list-drivers)
-        f=$(mktemp); lpinfo -m 2>/dev/null > "$f"
+        f=$(mktemp); lpinfo_t -m 2>/dev/null > "$f"
         pick_one "$2" "$f"; rm -f "$f"; shift 2; return 0;;
       -*) die "未知参数 $1";;
       *) uri="$1"; shift;;
@@ -1327,7 +1333,7 @@ cmd_test() {
 driver_candidates() { # driver_candidates <厂商> <型号或关键词> <条数>
   local mfg="$1" word="$2" n="${3:-5}" LPM
   LPM=$(mktemp "${TMPDIR:-/tmp}/s2p-cand.XXXXXX") || return 0
-  lpinfo -m 2>/dev/null > "$LPM"
+  lpinfo_t -m 2>/dev/null > "$LPM"
   awk -v m="$(printf '%s' "$mfg" | tr 'A-Z' 'a-z' | tr -d ' /_.()[],-')" \
       -v w="$(printf '%s' "$word" | tr 'A-Z' 'a-z' | tr -d ' /_.()[],-')" -v n="$n" '
     function sq(s, r,i,c){ r=""; for(i=1;i<=length(s);i++){ c=substr(s,i,1);
@@ -1368,7 +1374,7 @@ set_driver_core() { # set_driver_core <队列> <auto|raw|model> <关键词>
     model)
       if [ -z "$kw" ]; then SET_MSG="请填写型号关键词"; return 1; fi
       LPM=$(mktemp "${TMPDIR:-/tmp}/s2p-models.XXXXXX") || { SET_MSG="临时文件创建失败"; return 1; }
-      lpinfo -m 2>/dev/null > "$LPM"
+      lpinfo_t -m 2>/dev/null > "$LPM"
       out=$(awk -v k="$(printf '%s' "$kw" | tr 'A-Z' 'a-z' | tr -d ' /_.()[],-')" '
         function sq(s, r,i,c){ r=""; for(i=1;i<=length(s);i++){ c=substr(s,i,1);
           if (c ~ /[A-Za-z0-9]/) r=r c } return tolower(r) }
@@ -1396,7 +1402,7 @@ set_driver_core() { # set_driver_core <队列> <auto|raw|model> <关键词>
   fi
   cupsenable "$q" >/dev/null 2>&1 || true
   cupsaccept "$q" >/dev/null 2>&1 || true
-  if ! lpstat -p "$q" >/dev/null 2>&1; then
+  if ! lpstat_t -p "$q" >/dev/null 2>&1; then
     [ "$cur" != "-" ] && lpadmin -p "$q" -m "$cur" >/dev/null 2>&1
     SET_MSG="切换后队列不可用, 已回退到 $cur"
     return 1
@@ -1414,15 +1420,15 @@ set_driver_core() { # set_driver_core <队列> <auto|raw|model> <关键词>
 action_verb_allowed() { # 0 = 允许
   case "${CP_WEB_ACTIONS:-full}" in
     off)  return 1 ;;
-    safe) case "$1" in rescan|test) return 0;; *) return 1;; esac ;;
-    *)    case "$1" in rescan|test|del|set-driver) return 0;; *) return 1;; esac ;;
+    safe) case "$1" in rescan|test|ui) return 0;; *) return 1;; esac ;;
+    *)    case "$1" in rescan|test|del|set-driver|ui) return 0;; *) return 1;; esac ;;
   esac
 }
 
 queue_ok() {
   case "$1" in ""|*[!A-Za-z0-9._-]*) return 1;; esac
   [ ${#1} -le 48 ] || return 1
-  lpstat -p "$1" >/dev/null 2>&1
+  lpstat_t -p "$1" >/dev/null 2>&1
 }
 
 own_queue_ok() {
@@ -1524,6 +1530,10 @@ cmd_action_drain() {
         else
           action_result set-driver err "$queue" "队列不存在或不是本应用创建的"
         fi ;;
+      ui)
+        # 页面请求的状态刷新: 只重跑快照, 不产生结果条, 也不写审计日志
+        ui_snapshot >/dev/null 2>&1
+        rmdir "$CP_ACTION_DIR/.ui.lock" 2>/dev/null ;;
       *)
         action_result "${verb:-?}" err "-" "未知操作" ;;
     esac
@@ -1533,6 +1543,7 @@ cmd_action_drain() {
   done
   [ "$n" -gt 0 ] && info "本次处理了 $n 个页面动作"
   rm -f "$CP_ACTION_DIR/busy" 2>/dev/null || true
+  rmdir "$CP_ACTION_DIR/.ui.lock" 2>/dev/null || true
   return 0
 }
 
@@ -1552,7 +1563,7 @@ local_ipv4() {
 
 queue_state_of() {
   local s
-  s=$(lpstat -p "$1" 2>/dev/null | head -1)
+  s=$(lpstat_t -p "$1" 2>/dev/null | head -1)
   case "$s" in
     "")         printf '未知';;
     *disabled*) printf '已停用';;
@@ -1562,12 +1573,26 @@ queue_state_of() {
   esac
 }
 
+# 设备枚举 lpinfo -v 在真机要 5~6 秒, 90 秒内复用上一次结果; rescan 会先清缓存
+ui_devices() {
+  local f="$CP_STATE/devices.txt" ttl="${CP_UI_DEV_TTL:-90}" m raw
+  if [ -f "$f" ]; then
+    m=$(stat -c %Y "$f" 2>/dev/null || echo 0)
+    if [ $(( $(date +%s) - m )) -lt "$ttl" ]; then awk '$1=="direct"{print $2}' "$f" 2>/dev/null; return 0; fi
+  fi
+  # 采集失败(超时)不写缓存, 免得把一次坏结果缓存 90 秒
+  raw=$(mktemp 2>/dev/null) || raw="$CP_STATE/.devices.$$"
+  if lpinfo_t -v > "$raw" 2>/dev/null; then mv -f "$raw" "$f" 2>/dev/null; else rm -f "$raw" 2>/dev/null; fi
+  awk '$1=="direct"{print $2}' "$f" 2>/dev/null
+}
+
 ui_snapshot() {
   [ "$DRY" = "1" ] && return 0
   mkdir -p "$CP_STATE" 2>/dev/null || return 0
   local f="$CP_STATE/.ui.tsv.$$" q ty uri drv st jobs adv col dup n631
-  local -a devices=()
-  mapfile -t devices < <(lpinfo -v 2>/dev/null | awk '$1=="direct"{print $2}')
+  local -a devices=() qs=()
+  mapfile -t qs < <(queue_list)
+  mapfile -t devices < <(ui_devices)
 
   n631=$( (ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null) | grep -c ':631 ' )
 
@@ -1584,7 +1609,7 @@ ui_snapshot() {
     printf 'svc\tport631\t%s\n' "$n631"
     printf 'svc\tmdns\t%s\n' "$(ls "$CP_AVAHI"/${CP_PREFIX}*.service 2>/dev/null | wc -l)"
 
-    for q in $(queue_list); do
+    for q in "${qs[@]}"; do
       ty=$(pretty_name "$q")
       uri=$(device_uri_of "$q")
       drv=$(qget "$q" driver 2>/dev/null)
@@ -1595,7 +1620,7 @@ ui_snapshot() {
       case "$uri" in
         usb://*) printf '%s\n' "${devices[@]}" | grep -qxF "$uri" || st="离线" ;;
       esac
-      jobs=$(lpstat -o "$q" 2>/dev/null | wc -l)
+      jobs=$(lpstat_t -o "$q" 2>/dev/null | wc -l)
       adv=0; [ -f "$CP_AVAHI/${CP_PREFIX}${q}.service" ] && adv=1
       col=F; [ "$(ppd_attr "$q" ColorDevice 2>/dev/null)" = "True" ] && col=T
       dup=F; ppd_attr "$q" Duplex >/dev/null 2>&1 && dup=T
@@ -1609,7 +1634,7 @@ ui_snapshot() {
     for u in "${devices[@]}"; do
       [ -n "$u" ] || continue
       used=0
-      for q2 in $(queue_list); do
+      for q2 in "${qs[@]}"; do
         [ "$(device_uri_of "$q2")" = "$u" ] && { used=1; break; }
       done
       [ "$used" = "1" ] && continue

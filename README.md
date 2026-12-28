@@ -3,7 +3,7 @@
 把插在 NAS 上的 USB 打印机变成手机能直接打印的网络打印机：iPhone / iPad 在系统打印面板里直接勾到，Android 通过默认打印服务发现，Windows / macOS 可用 `ipp://` / `ipps://` 手动添加。
 
 打印机本身不需要有网口，也不需要支持 AirPrint —— 广播与协议转换都在 NAS 上完成。安装后在 fnOS 桌面点「网络打印」图标，可以在应用内页面里看到当前队列、状态和打印地址，不额外监听任何端口。
-> **1.3.1**：631 默认只监听 IPv4（IPv6 由安装向导开关控制，默认关），应用中心「停止」改为回收应用自有后台任务，系统 `cups.service` 的共享边界不变。
+> **1.3.2**：页面首屏直接出骨架，状态快照由 root 侧后台异步补；动态区每 8 秒局部同步，不再整页重载。1.3.1 的 631 监听收敛与「停止」回收保持不变。
 > **1.3.0 起改名**：应用标识、命令、安装路径、systemd 单元、Bonjour 服务名统一为 `cupsprint`（旧名 `s2print` 不再保留软链）。1.2.3 及更早的产物与代码仍以 `s2print-*` 名归档在 `Previous_Versions/`，仅作历史回溯。从旧版升级请先在应用中心卸载 `s2print`，再装 `cupsprint`，避免两套单元与广播文件并存。
 
 ## 目录
@@ -14,7 +14,7 @@ CUPS网络打印/
 ├── 打印机兼容性清单.html                机型查询入口、随包驱动覆盖范围、splix/brlaser 完整机型表
 ├── README.md                            本文件
 ├── src/                                 源码（打包的唯一来源）
-│   ├── bin/cupsprint                      主程序（bash，1593 行，含安装器与全部子命令）
+│   ├── bin/cupsprint                      主程序（bash，1778 行，含安装器与全部子命令）
 │   ├── etc/{cupsprint.conf,cupsd.conf,cups-files.conf}
 │   ├── systemd/                         cupsprint / rescan / health(.service+.timer)
 │   ├── udev/99-cupsprint.rules            插拔即重扫
@@ -26,23 +26,23 @@ CUPS网络打印/
 │   ├── fpk-template/                    manifest、config/{privilege,resource}、wizard/install、cmd/×9、双套图标
 │   └── tools/fnpack.exe                 fnOS 官方打包器 1.3.3（Windows x64）
 └── dist/
-    ├── cupsprint-1.3.1-all.fpk          应用中心签名包：全平台（58,302 B）
-    ├── cupsprint-1.3.1-all.fpk.sha256
-    ├── cupsprint-1.3.1-all.fpk.contents.txt
-    ├── cupsprint-1.3.1-x86.fpk          签名包，仅平台声明为 x86（58,301 B）
-    ├── cupsprint-1.3.1-arm.fpk          签名包，仅平台声明为 arm（58,302 B）
-    ├── cupsprint-1.3.1.run              自解压安装包，与架构无关（84,343 B）
-    └── cupsprint-1.3.1.run.sha256
+    ├── cupsprint-1.3.2-all.fpk          应用中心签名包：全平台（59,878 B）
+    ├── cupsprint-1.3.2-all.fpk.sha256
+    ├── cupsprint-1.3.2-all.fpk.contents.txt
+    ├── cupsprint-1.3.2-x86.fpk          签名包，仅平台声明为 x86（59,873 B）
+    ├── cupsprint-1.3.2-arm.fpk          签名包，仅平台声明为 arm（59,882 B）
+    ├── cupsprint-1.3.2.run              自解压安装包，与架构无关（86,247 B）
+    └── cupsprint-1.3.2.run.sha256
 ```
 
-1.3.1 三平台包与自解压包均在签名机用同一张开发者证书重出（`RSA-SHA256`，证书 DER `e80b8ebd…`，有效期不变）；完整指纹见下方「产物校验值」，1.3.0 的指纹留作追溯。
+1.3.2 三平台包与自解压包用同一张开发者证书签名（`RSA-SHA256`，证书 DER `e80b8ebd…`，有效期不变）；完整指纹见下方「产物校验值」，1.3.1 / 1.3.0 的指纹留作追溯。
 ```
 
 ## 安装
 
 ### 形态一：fnOS 应用中心（推荐）
 
-1. 把 `dist/cupsprint-1.3.1-all.fpk` 下载到本机（x86_64、arm64 都用这一个；若应用中心对平台声明有额外校验，改用同名 `-x86` / `-arm` 包）；
+1. 把 `dist/cupsprint-1.3.2-all.fpk` 下载到本机（x86_64、arm64 都用这一个；若应用中心对平台声明有额外校验，改用同名 `-x86` / `-arm` 包）；
 2. fnOS → 应用中心 → 右上「手动安装」→ 选择该 fpk；
 3. 装完即生效，插上打印机会自动建队列，桌面出现「网络打印」图标。
 
@@ -78,15 +78,15 @@ Listen 0.0.0.0:631
 - 渲染幂等：重复执行不会叠加 `Listen` 行，老配置里残留的 `Port 631` 会被就地注释。
 - `cupsprint doctor` / `status` 直接打印 `631 地址` 与 IPv6 开关状态，可用 `ss -lnt` 对照取证。
 
-### 形态二：自解压包 `cupsprint-1.3.1.run`
+### 形态二：自解压包 `cupsprint-1.3.2.run`
 
 ```bash
-sha256sum -c cupsprint-1.3.1.run.sha256
-sudo ./cupsprint-1.3.1.run --self-test     # 逐文件比对包内清单
-sudo ./cupsprint-1.3.1.run                 # 交互确认后安装
-sudo ./cupsprint-1.3.1.run --dry-run --yes # 只看不动
-sudo ./cupsprint-1.3.1.run --offline-dir /path/to/debs  # 无外网时装依赖
-sudo ./cupsprint-1.3.1.run --ipv6 on       # 需要 IPv6 客户端时打开 [::]:631
+sha256sum -c cupsprint-1.3.2.run.sha256
+sudo ./cupsprint-1.3.2.run --self-test     # 逐文件比对包内清单
+sudo ./cupsprint-1.3.2.run                 # 交互确认后安装
+sudo ./cupsprint-1.3.2.run --dry-run --yes # 只看不动
+sudo ./cupsprint-1.3.2.run --offline-dir /path/to/debs  # 无外网时装依赖
+sudo ./cupsprint-1.3.2.run --ipv6 on       # 需要 IPv6 客户端时打开 [::]:631
 ```
 
 两种形态的安装落点一致：程序 `/usr/local/cupsprint`、CLI `/usr/local/bin/cupsprint`、配置 `/etc/cupsprint/cupsprint.conf`、CUPS 备份 `/var/lib/cupsprint/backup/<时间戳>`。可以互相覆盖。差别只有一处：`.run` 载荷是 12 个运行文件，**不含 `ui/` 页面四文件**（自检报 `12 个文件`）；应用内页面由 `.fpk` 携带并在 fnOS 桌面挂载。两种形态都会写状态快照 `/var/lib/cupsprint/ui.tsv`，`.run` 形态只是没有桌面入口。
@@ -104,7 +104,7 @@ sudo ./cupsprint-1.3.1.run --ipv6 on       # 需要 IPv6 客户端时打开 [::]
 | 每 5 分钟巡检 | `cupsprint-health.timer` |
 | 手动 | `sudo cupsprint ui-snapshot`，或页面右上「刷新」 |
 
-页面内容：三格状态（CUPS 服务 / 631 监听 / Bonjour 广播数量）、每台打印机一张卡片（机型名、队列名、USB 接口、驱动、状态、排队作业数、广播与彩色/双面能力、`ipp://` 与 `ipps://` 打印地址）、以及「已插上、等待入列」的设备。每 45 秒自动重载一次，有动作在飞时自动降到 3 秒。
+页面内容：三格状态（CUPS 服务 / 631 监听 / Bonjour 广播数量）、每台打印机一张卡片（机型名、队列名、USB 接口、驱动、状态、排队作业数、广播与彩色/双面能力、`ipp://` 与 `ipps://` 打印地址）、以及「已插上、等待入列」的设备。动态区每 8 秒拉一次 `./?fmt=frag` 局部片段同步（窗口隐藏时暂停、正在输入的控件不会被覆盖），首屏只出骨架，不等任何 CUPS 查询。
 
 页面写操作：四个动词走「请求文件 + 白名单 drain」——页面进程从不执行命令，点按钮只把 `动词 + 枚举参数` 写进 `/var/lib/cupsprint/action/q/*.req`，由 root 侧 `cupsprint-action.path` 触发 `cupsprint action-drain` 执行，结果写 `result.tsv` 回显。档位由 `/etc/cupsprint/cupsprint.conf` 的 `CP_WEB_ACTIONS` 控制：
 
@@ -116,7 +116,7 @@ sudo ./cupsprint-1.3.1.run --ipv6 on       # 需要 IPv6 客户端时打开 [::]
 
 动作全部可逆（删队列后插拔 USB 或点「立即扫描」即同名重建），且动词白名单、队列名双校验、驱动只能取自 `lpinfo -m` 实测枚举、请求 120 秒 TTL、drain 侧 `flock` 互斥。真实执行痕迹在 `/var/log/cupsprint/action.log`，含 `from=<IP> ua=<UA>`——fnOS 页面由入口 `allUsers` 决定可见范围，CGI 拿不到登录账号，IP 是唯一可用的审计维度。
 
-结果回显：POST 后 CGI 原地轮询 `result.tsv` 最多 4 秒（通常 0.5～2 秒就有结果，一次重载直接带结果回来）；drain 执行期间落 `$ADIR/busy`，页面据此把刷新间隔从 45 秒降到 3 秒，覆盖「请求已读走、结果未写出」的窗口。
+结果回显：POST 后 CGI 原地轮询 `result.tsv` 最多 4 秒（通常 0.5～2 秒就有结果，一次重载直接带结果回来）；drain 执行期间落 `$ADIR/busy`；页面按 8 秒节拍拉 `?fmt=frag`，写请求那次仍在 CGI 里原地等结果（最多 4 秒）后 303 回跳。
 
 入口声明的四条硬要求（照 fnOS 官方 `fnpack create` 模板）：`manifest` 里 `ctl_stop=true` 才会显示运行状态与「打开」，`ctl_stop=false` 会被当成无进程应用、点了没反应；`ui/config` 走同源反代时**不声明 `port`**（写空串会拼出坏 URL）；图标必须叫 `images/icon-{0}.png` 且落盘为 `icon-64.png` / `icon-256.png`；`cmd/main` 提供 `start` / `stop` / `status` 三个动词（`status` 0=运行、3=未运行），本应用里它只探 `cups` 是否在跑，不额外起进程。
 
@@ -142,17 +142,17 @@ cupsprint uninstall       # 卸载（--purge 连队列与备份一起清）
 
 ```powershell
 # .run（与架构无关，一份即可）
-pwsh -File build\build.ps1 -Version 1.3.1
+pwsh -File build\build.ps1 -Version 1.3.2
 
 # .fpk（依赖 build\tools\fnpack.exe）；-Platform 取 all / x86 / arm
-pwsh -File build\build-fpk.ps1 -Version 1.3.1 -Platform all
+pwsh -File build\build-fpk.ps1 -Version 1.3.2 -Platform all
 
 # 带开发者证书签名（本机 fnpack.exe 直接签，证书只需 fnpack cert import 一次）
-pwsh -File build\build-fpk.ps1 -Version 1.3.1 -Platform all -Sign
+pwsh -File build\build-fpk.ps1 -Version 1.3.2 -Platform all -Sign
 
 # 旧通道：送签名机由 root 证书签（应急保留）
 $env:NAS_PASS = "<NAS 口令>"
-pwsh -File build\build-fpk.ps1 -Version 1.3.1 -Platform all -RemoteSign
+pwsh -File build\build-fpk.ps1 -Version 1.3.2 -Platform all -RemoteSign
 ```
 
 `build.ps1` 统一把载荷转 LF、生成逐文件 SHA256 与整体 SHA256，并断言产物内无 CR。`.run` 是逐字节可重现的：同样的源码 + 同样的版本号，打出来 SHA256 一定相同。
@@ -192,20 +192,20 @@ fnpack cert status       # 显示 Developer certificate is ready. 才算就绪
 
 ## 产物校验值
 
-下表是 1.3.1 的最终指纹（1.3.0 紧随其后留作追溯），均可 `sha256sum -c` 复核。
+下表是 1.3.2 的最终指纹（1.3.0 紧随其后留作追溯），均可 `sha256sum -c` 复核。
 
 | 文件 | 大小 | SHA256 |
 |---|---|---|
-| cupsprint-1.3.1-all.fpk | 58,302 B | `5d78f38de1b222095e1ee346c9acb4a3a502e4541ecab41cb7e6c5c2d9ef4698` |
-| cupsprint-1.3.1-x86.fpk | 58,301 B | `a7e9e5d920fbb04792bb7ce03779d292322547369e777b090b5825bf11ca58a2` |
-| cupsprint-1.3.1-arm.fpk | 58,302 B | `4eab62b2c156c616b04b035b5f09dbacec11063028848f10290ea9fef87dc7ec` |
-| cupsprint-1.3.1.run | 84,343 B | `9296ded06063bc8368687e623f899cb9b23b22441d7d45e420412d9c1835558d` |
+| cupsprint-1.3.2-all.fpk | 59,878 B | `9e04cb192cf4fa5fe0276f0202745fc16017872e0a29b8266386bef112f5d71e` |
+| cupsprint-1.3.2-x86.fpk | 59,873 B | `97eef2c1350fb809e495cec748feaf81dbac8b5d5a1e725167476e9d329c3854` |
+| cupsprint-1.3.2-arm.fpk | 59,882 B | `a2b171810022a1038df5b333c6b1e03924456d71c629cd7d757d8faee8cdd3da` |
+| cupsprint-1.3.2.run | 86,247 B | `ea7c091012201b8c7c892435ec1c95e7e46361c47ee39a531d79b567891096cc` |
 | cupsprint-1.3.0-all.fpk | 53,688 B | `97fc59aa485ef3bcdd632a0770bb2f8d31033b45b9415c29da0ea60c0dc6498f` |
 | cupsprint-1.3.0-x86.fpk | 53,698 B | `eb9da6d5e00841f4f85ceeb892e74a824fecc8e9d7d318cf72a5b9e3c9070844` |
 | cupsprint-1.3.0-arm.fpk | 53,689 B | `893c2b7ee10283e1b7156f661b5bff8c4ddb05e9dccf9d788ce700ec5e10c033` |
 | cupsprint-1.3.0.run | 76,015 B | `8c1ff69904ade73848a9497bcf8aef34f62e7cbf7ccf512f444ecb0e41b66d3f` |
 
-fpk 包内 `app.tgz` 的 MD5 由每次打包写入（三个包各不相同，属预期），不做固定值披露；逐文件指纹见各自的 `dist/cupsprint-1.3.1-*.fpk.contents.txt`（19 个文件，三个包内容完全一致），`app.tgz` 共 26 条目。
+fpk 包内 `app.tgz` 的 MD5 由每次打包写入（三个包各不相同，属预期），不做固定值披露；逐文件指纹见各自的 `dist/cupsprint-1.3.2-*.fpk.contents.txt`（19 个文件，三个包内容完全一致），`app.tgz` 共 26 条目。
 
 ## 客户端支持矩阵（真机实测）
 
