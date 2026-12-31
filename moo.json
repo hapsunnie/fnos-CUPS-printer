@@ -1,0 +1,35 @@
+{
+  "schema_version": "moo",
+  "source_info": {
+    "name": "fnos-CUPS-printer",
+    "author": "hapsunnie",
+    "homepage": "https://github.com/hapsunnie/fnos-CUPS-printer",
+    "description": "把插在飞牛 NAS 上的 USB 打印机变成手机可直接打印的网络打印机。",
+    "updated_at": "2026-12-28T09:59:34+08:00"
+  },
+  "apps": {
+    "cupsprint": {
+      "display_name": "网络打印",
+      "version": "1.3.2",
+      "app_type": "fpk",
+      "platform": ["all"],
+      "install_type": "root",
+      "categories": ["实用效率"],
+      "desc": "把插在 NAS 上的 USB 打印机变成手机可直接打印的网络打印机。安装后 iPhone / iPad 在系统打印面板里直接出现，Android 通过默认打印服务发现，同时提供 ipp:// 给 Windows / macOS；插上打印机即可，其余步骤自动完成。页面首屏先出骨架、状态后台补齐，CUPS 查询与设备扫描都带超时，cupsd 卡住也不会拖住界面。",
+      "changelog": "页面首屏先出骨架、状态交给后台补齐，不再长时间白屏；动态状态区每 8 秒局部刷新，取代 45 秒整页重载；CUPS 查询（3 秒）与设备扫描（6 秒）带超时，设备枚举缓存 90 秒。打印链路、CUPS 配置与队列未改动。",
+      "download_url": "https://github.com/hapsunnie/fnos-CUPS-printer/releases/download/v1.3.2/cupsprint-1.3.2-all.fpk",
+      "sha256": "9e04cb192cf4fa5fe0276f0202745fc16017872e0a29b8266386bef112f5d71e",
+      "size": 0.06,
+      "size_bytes": 59878,
+      "icon_url": "build/fpk-template/ICON_256.PNG",
+      "readme_url": "README.md",
+      "author": "hapsunnie",
+      "author_url": "https://github.com/hapsunnie",
+      "distributor": "hapsunnie",
+      "homepage": "https://github.com/hapsunnie/fnos-CUPS-printer",
+      "bug_report_url": "https://github.com/hapsunnie/fnos-CUPS-printer/issues",
+      "license": "MIT",
+      "updated_at": "2026-12-28T09:59:34+08:00"
+    }
+  }
+}
